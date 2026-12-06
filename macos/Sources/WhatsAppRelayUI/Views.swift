@@ -5,6 +5,10 @@ import SwiftUI
 enum AppInfo {
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
     static var commit: String { Bundle.main.object(forInfoDictionaryKey: "WARelayCommit") as? String ?? "local" }
+    static var source: String? { Bundle.main.object(forInfoDictionaryKey: "WARelaySource") as? String }
+    static var built: Date? {
+        (Bundle.main.object(forInfoDictionaryKey: "WARelayBuilt") as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+    }
 }
 
 /// The QR WhatsApp hands out, rendered natively so it scans cleanly.
@@ -41,6 +45,7 @@ struct QRCodeView: View {
 
 struct HeaderView: View {
     @ObservedObject var model: RelayModel
+    @ObservedObject private var updates = Updates.shared
 
     var body: some View {
         HStack(spacing: 12) {
@@ -50,6 +55,11 @@ struct HeaderView: View {
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
+            if updates.available {
+                Button { AboutWindow.show() } label: { Label("Update", systemImage: "arrow.down.circle.fill") }
+                    .buttonStyle(FilledButton(color: Theme.blue))
+                    .help("Version \(updates.newest) is on GitHub. Click for About and Update")
+            }
             Pill(text: model.shortStatus, color: model.health.color, large: true)
         }
     }
@@ -373,10 +383,11 @@ struct FooterView: View {
                 .buttonStyle(PillButton(color: Theme.slate)).help("Restart the background service")
             Button { model.openLog() } label: { Image(systemName: "doc.text.magnifyingglass") }
                 .buttonStyle(PillButton(color: Theme.slate)).help("Open the service log")
-            Button { ShareApp.show() } label: { Image(systemName: "square.and.arrow.up") }
-                .buttonStyle(PillButton(color: Theme.blue)).help("Share with a friend")
-            Button { AboutWindow.show() } label: { Image(systemName: "info.circle") }
-                .buttonStyle(PillButton(color: Theme.purple)).help("About WhatsApp Relay UI")
+            Button { AboutWindow.show() } label: {
+                Label("About", systemImage: Updates.shared.available ? "arrow.down.circle.fill" : "info.circle")
+            }
+            .buttonStyle(PillButton(color: Theme.purple))
+            .help("About, updates and share with a friend")
             if let showWindow {
                 Button { showWindow() } label: { Image(systemName: "macwindow") }
                     .buttonStyle(PillButton(color: Theme.slate)).help("Open in a window")

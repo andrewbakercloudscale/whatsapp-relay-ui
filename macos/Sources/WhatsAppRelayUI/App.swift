@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showMenuWindow()
         }
         if DemoData.scene != nil { return }
+        Updates.shared.startSchedule()
 
         // First run: register as a login item so the login popup works.
         // Keyed by path: a renamed or moved app is a new login item.

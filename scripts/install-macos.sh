@@ -193,6 +193,8 @@ build_app() {
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>WARelayCommit</key><string>${commit}</string>
+  <key>WARelaySource</key><string>${REPO_ROOT}</string>
+  <key>WARelayBuilt</key><string>$(date -u +%Y-%m-%dT%H:%M:%SZ)</string>
   <key>CFBundleVersion</key><string>${STAMP}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>

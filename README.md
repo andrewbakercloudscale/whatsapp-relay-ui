@@ -17,7 +17,8 @@ Fork of [abuiles/codex-whatsapp-relay](https://github.com/abuiles/codex-whatsapp
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/get.sh | bash
 ```
 
-Then **restart Codex / Claude Code / Claude Desktop**. Run the same line again to update.
+Then **restart Codex / Claude Code / Claude Desktop**. To update: **About → Update now**, or
+run the same line again.
 
 - Needs macOS 14+, git, Node.js 20+ (`brew install node@20`) and the Xcode command line
   tools (`xcode-select --install`).
@@ -81,8 +82,8 @@ last message that came in (proof that traffic flows), and its buttons:
   aside, not deleted). Linking again needs a new QR scan.
 - **⋯**: rename, or remove an extra account.
 
-The footer restarts the background service (**↻**), opens its log, shares the install line,
-shows About, and quits the menu bar app (the service keeps running).
+The footer restarts the background service (**↻**), opens its log, opens **About** (purple,
+bottom right), and quits the menu bar app (the service keeps running).
 
 <p align="center"><img src="docs/screenshots/window.png" width="440" alt="Main window with one account connected"></p>
 
@@ -143,9 +144,22 @@ Every tool takes an optional `account` (name, id or phone number); without it th
 the main account. The phone control tools (`whatsapp_*controller*`, driving a Codex
 session from WhatsApp) work in Codex only, and on the main account only.
 
-### About
+### About and updates
 
-<p align="center"><img src="docs/screenshots/about.png" width="440" alt="About window"></p>
+**About** is the purple button at the bottom right of the menu and the window. It shows:
+
+- **Version** and the commit it was built from, with **Share with a friend** (sends the
+  install line by Messages, WhatsApp, Mail or AirDrop) and **Copy message**.
+- **Updates**: checked 5 seconds after launch and every 6 hours against GitHub. When there
+  is something newer it lists the new commits, a blue **Update** button appears in the menu
+  header, and **Update now** runs the one line installer (pull, rebuild, restart the
+  service; WhatsApp stays linked). Progress shows in the card; the log is `update.log` in
+  the data folder.
+- **Made by**, **The project** (help, source, issues, upstream, licence, privacy note) and
+  **Details** (version, build time, install and source paths, data folder, service, macOS)
+  with **Copy details** for bug reports.
+
+<p align="center"><img src="docs/screenshots/about.png" width="440" alt="About window with an update available"></p>
 
 ## Why it kept breaking
 
