@@ -7,7 +7,8 @@ struct WhatsAppRelayUIApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(model: appDelegate.model, openWindow: { appDelegate.showWindow() })
+            MenuContent(model: appDelegate.model, openWindow: { appDelegate.showWindow() },
+                        addAccount: { appDelegate.showAddAccount() })
         } label: {
             MenuBarLabel(model: appDelegate.model)
         }
@@ -25,9 +26,10 @@ struct MenuBarLabel: View {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = RelayModel()
     private var window: NSWindow?
+    private var addWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -38,6 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--show-about") {
             AboutWindow.show()
+        }
+        if CommandLine.arguments.contains("--show-add-account") {
+            showAddAccount()
         }
         if CommandLine.arguments.contains("--show-menu-window") {
             showMenuWindow()
@@ -73,15 +78,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// AppKit-managed so it can open without the menu being clicked (login popup).
+    /// The menu bar dropdown is a floating panel: close it before opening a window,
+    /// or the window opens underneath it.
+    private func closeMenuPanel() {
+        for panel in NSApp.windows where panel.className.contains("MenuBarExtra") && panel.isVisible {
+            panel.close()
+        }
+    }
+
+    /// The add account wizard, in its own small window above everything else of ours.
+    func showAddAccount() {
+        closeMenuPanel()
+        if addWindow == nil {
+            let view = AddAccountView(model: model, close: { [weak self] in self?.addWindow?.close() })
+            let hosting = NSHostingController(rootView: view)
+            hosting.sizingOptions = [.preferredContentSize]
+            let newWindow = NSWindow(contentViewController: hosting)
+            newWindow.title = "Add WhatsApp account"
+            newWindow.titlebarAppearsTransparent = true
+            newWindow.titleVisibility = .hidden
+            newWindow.styleMask = [.titled, .closable, .fullSizeContentView]
+            newWindow.isMovableByWindowBackground = true
+            newWindow.isReleasedWhenClosed = false
+            newWindow.delegate = self
+            newWindow.center()
+            addWindow = newWindow
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        addWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === addWindow else { return }
+        // Closed half way: take back the account that never linked.
+        if model.wizardStep == .scan {
+            Task { await model.wizardCancel() }
+        } else {
+            model.resetWizard()
+        }
+    }
+
     func showWindow() {
+        closeMenuPanel()
         if window == nil {
-            let hosting = NSHostingController(rootView: MainWindowView(model: model))
+            let hosting = NSHostingController(rootView: MainWindowView(model: model, addAccount: { [weak self] in self?.showAddAccount() }))
+            // The window takes the height of its content (up to the screen), and grows
+            // or shrinks as cards come and go, so there is no empty space below.
+            hosting.sizingOptions = [.preferredContentSize]
             let newWindow = NSWindow(contentViewController: hosting)
             newWindow.title = "WhatsApp Relay UI"
-            newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            newWindow.styleMask = [.titled, .closable, .miniaturizable]
             newWindow.isReleasedWhenClosed = false
-            let available = (NSScreen.main?.visibleFrame.height ?? 900) - 80
-            newWindow.setContentSize(NSSize(width: 480, height: min(900, available)))
             newWindow.center()
             window = newWindow
         }

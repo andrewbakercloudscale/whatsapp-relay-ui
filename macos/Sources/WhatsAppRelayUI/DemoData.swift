@@ -1,6 +1,6 @@
 import Foundation
 
-/// Made-up status for screenshots and UI work: `--demo setup|single|multi|qr|add|down`.
+/// Made-up status for screenshots and UI work: `--demo setup|single|multi|qr|add|added|down`.
 /// No real numbers, names or messages, so the pictures can go in the public README.
 enum DemoData {
     static var scene: String? {
@@ -49,6 +49,13 @@ enum DemoData {
         case "setup": accounts = [setup]
         case "single", "down": accounts = [main]
         case "qr": accounts = [main, work, linking]
+        case "added":
+            var shop = linking
+            shop["status"] = "connected"; shop["health"] = "healthy"; shop["hasCreds"] = true
+            shop["qr"] = NSNull(); shop["qrExpiresAt"] = NSNull()
+            shop["user"] = "15550107777:2@s.whatsapp.net"; shop["userName"] = "Corner Shop"
+            shop["connectedAt"] = iso(5); shop["recentChatCount"] = 0
+            accounts = [main, work, shop]
         default: accounts = [main, work]
         }
 

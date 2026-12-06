@@ -29,9 +29,11 @@ final class RelayModel: ObservableObject {
 
     /// Account someone asked a QR for; the window stays on its QR until it links.
     @Published var linkingAccountId: String?
-    /// The window shows the "add account" form.
-    @Published var addingAccount = false
-    @Published var newAccountName = ""
+    /// The add account wizard: the account it created (nil while naming), the name typed, and its error.
+    @Published var wizardAccountId: String?
+    @Published var wizardName = ""
+    @Published var wizardError: String?
+    @Published var wizardBusy = false
 
     private let client = RelayClient()
     private var timer: Timer?
@@ -61,7 +63,7 @@ final class RelayModel: ObservableObject {
     /// The account whose QR the window shows: the one being linked, else any waiting for a scan.
     var linkingAccount: AccountStatus? {
         if let account = account(linkingAccountId), account.status != "connected" { return account }
-        return accounts.first { $0.qr != nil }
+        return accounts.first { $0.qr != nil && $0.id != wizardAccountId }
     }
 
     /// Worst of all accounts: one broken number turns the icon red.
@@ -176,7 +178,8 @@ final class RelayModel: ObservableObject {
             status = DemoData.status(for: scene)
             if scene == "qr" { linkingAccountId = "shop" }
             if scene == "setup" { linkingAccountId = "main" }
-            if scene == "add" { addingAccount = true; newAccountName = "Shop" }
+            if scene == "add" { wizardName = "Work" }
+            if scene == "qr" || scene == "added" { wizardAccountId = "shop" }
             return
         }
         requestNotificationPermission()
@@ -241,7 +244,7 @@ final class RelayModel: ObservableObject {
         serviceNotified = false
 
         // Each account on its own, so one number dropping is reported by name.
-        for account in accounts {
+        for account in accounts where account.id != wizardAccountId {
             let name = isMultiAccount ? "WhatsApp (\(account.label))" : "WhatsApp Relay"
             switch Health(account.health) {
             case .broken:
@@ -279,16 +282,70 @@ final class RelayModel: ObservableObject {
         await perform("Unlinking…") { try await self.client.disconnect(id) }
     }
 
-    func addAccount() async {
-        let name = newAccountName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { actionMessage = "Give the account a name, e.g. Work."; return }
-        let before = Set(accounts.map(\.id))
-        await perform("Adding \(name)…") { try await self.client.addAccount(label: name) }
-        if let added = accounts.first(where: { !before.contains($0.id) }) {
-            linkingAccountId = added.id
-            addingAccount = false
-            newAccountName = ""
+    // MARK: Add account wizard
+
+    enum WizardStep: Int { case name, scan, done }
+
+    var wizardAccount: AccountStatus? { account(wizardAccountId) }
+
+    var wizardStep: WizardStep {
+        guard let account = wizardAccount else { return .name }
+        return account.status == "connected" ? .done : .scan
+    }
+
+    /// Set when the phone scanned is already linked here: the host unlinks the copy.
+    var wizardDuplicate: String? {
+        guard let id = wizardAccountId, wizardAccount?.hasCreds == false else { return nil }
+        return status?.events.last(where: { $0.account == id && $0.kind == "duplicate_account" })?.detail
+    }
+
+    /// The linking window closed before anyone scanned.
+    var wizardExpired: Bool {
+        guard let account = wizardAccount else { return false }
+        return account.qr == nil && account.qrExpiresAt == nil && account.status == "not_linked"
+    }
+
+    func wizardCreate() async {
+        let name = wizardName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { wizardError = "Give the account a name."; return }
+        if accounts.contains(where: { $0.label.caseInsensitiveCompare(name) == .orderedSame }) {
+            wizardError = "You already have an account called \(name)."
+            return
         }
+        wizardBusy = true
+        wizardError = nil
+        let before = Set(accounts.map(\.id))
+        do {
+            status = try await client.addAccount(label: name)
+            wizardAccountId = accounts.first { !before.contains($0.id) }?.id
+        } catch {
+            wizardError = error.localizedDescription
+        }
+        wizardBusy = false
+    }
+
+    func wizardNewCode() async {
+        guard let id = wizardAccountId else { return }
+        wizardBusy = true
+        wizardError = nil
+        do { status = try await client.connect(id) } catch { wizardError = error.localizedDescription }
+        wizardBusy = false
+    }
+
+    /// Back out: an account that never linked is removed again, so no empty card is left behind.
+    func wizardCancel() async {
+        if let id = wizardAccountId, wizardStep != .done {
+            _ = try? await client.removeAccount(id)
+            await refresh()
+        }
+        resetWizard()
+    }
+
+    func resetWizard() {
+        wizardAccountId = nil
+        wizardName = ""
+        wizardError = nil
+        wizardBusy = false
     }
 
     func renameAccount(_ id: String, to label: String) async {

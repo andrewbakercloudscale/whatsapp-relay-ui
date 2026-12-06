@@ -300,31 +300,6 @@ struct LinkCard: View {
     }
 }
 
-/// Name a new account, then show its QR code.
-struct AddAccountCard: View {
-    @ObservedObject var model: RelayModel
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Card(title: "Add a WhatsApp account", symbol: "person.crop.circle.badge.plus", tint: Theme.blue) {
-            Text("Link another number (a work phone, a WhatsApp Business number). Codex and Claude can then read and send from it by name.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            TextField("Name, e.g. Work", text: $model.newAccountName)
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .onSubmit { Task { await model.addAccount() } }
-            HStack(spacing: 8) {
-                Button { Task { await model.addAccount() } } label: { Label("Show QR code", systemImage: "qrcode") }
-                    .buttonStyle(FilledButton(color: Theme.brand))
-                    .disabled(model.newAccountName.trimmingCharacters(in: .whitespaces).isEmpty || model.busy)
-                Button("Cancel") { model.addingAccount = false; model.newAccountName = "" }
-                    .buttonStyle(PillButton(color: Theme.slate))
-            }
-        }
-        .onAppear { focused = true }
-    }
-}
-
 struct AddAccountButton: View {
     var action: () -> Void
 
@@ -396,6 +371,7 @@ struct FooterView: View {
 struct MenuContent: View {
     @ObservedObject var model: RelayModel
     var openWindow: () -> Void
+    var addAccount: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -405,9 +381,8 @@ struct MenuContent: View {
                 ForEach(model.accounts) { account in
                     AccountCard(model: model, account: account, compact: model.isMultiAccount, showQR: openWindow)
                 }
-                AddAccountButton {
-                    model.addingAccount = true
-                    openWindow()
+                if model.accounts.first(where: { $0.main })?.hasCreds == true {
+                    AddAccountButton(action: addAccount)
                 }
             }
             if !(model.status?.events ?? []).isEmpty {
@@ -423,6 +398,11 @@ struct MenuContent: View {
 /// Standalone window: shown on login when broken, for QR linking and adding accounts.
 struct MainWindowView: View {
     @ObservedObject var model: RelayModel
+    var addAccount: () -> Void = {}
+    @State private var contentHeight: CGFloat = 600
+
+    /// Tall content scrolls instead of running off the screen.
+    private var maxHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 900) - 60 }
 
     var body: some View {
         ScrollView {
@@ -431,15 +411,13 @@ struct MainWindowView: View {
                 NoticeView(model: model)
                 if let linking = model.linkingAccount {
                     LinkCard(model: model, account: linking)
-                } else if model.addingAccount {
-                    AddAccountCard(model: model)
                 }
                 if model.serviceError == nil {
                     ForEach(model.accounts) { account in
                         AccountCard(model: model, account: account, showQR: {})
                     }
-                    if !model.addingAccount {
-                        AddAccountButton { model.addingAccount = true }
+                    if model.accounts.first(where: { $0.main })?.hasCreds == true {
+                        AddAccountButton(action: addAccount)
                     }
                 }
                 if !(model.status?.events ?? []).isEmpty {
@@ -448,8 +426,16 @@ struct MainWindowView: View {
                 FooterView(model: model)
             }
             .padding(18)
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+            })
         }
-        .frame(width: 480)
-        .frame(minHeight: 420, idealHeight: 680)
+        .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
+        .frame(width: 480, height: min(contentHeight, maxHeight))
     }
+}
+
+private struct ContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

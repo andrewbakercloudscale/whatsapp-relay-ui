@@ -49,7 +49,7 @@ rm -rf ~/Applications/WhatsApp\ Relay\ UI.app ~/.local/share/whatsapp-relay-ui
 
 ## Screens
 
-All screenshots use invented demo data (`WhatsAppRelayUI --demo setup|single|multi|qr|add|down`).
+All screenshots use invented demo data (`WhatsAppRelayUI --demo setup|single|multi|qr|add|added|down`).
 
 ### Menu bar icon
 
@@ -92,16 +92,21 @@ login the app checks once after 25 seconds and pops up if anything is wrong.
 
 ## Multiple WhatsApp accounts
 
-Link a second number (a work phone, a WhatsApp Business number) to the same relay:
+Link a second number (a work phone, a WhatsApp Business number) to the same relay.
+**Add WhatsApp account** (in the menu or the window) opens a short guided window:
 
-1. **Add WhatsApp account** (menu or window), give it a name such as `Work`, then
-   **Show QR code**.
-2. Scan the QR from the phone with that number: WhatsApp → Settings → Linked Devices →
-   Link a Device.
+1. **Name** the account, such as `Work`. That name is how you pick it in Codex or Claude.
+2. **Scan** the QR code from the phone with that number: WhatsApp → Settings → Linked
+   devices → Link a device. A bar shows how long the code stays valid; if it runs out or
+   the phone is already linked here, **New code** tries again.
+3. **Done**: the window shows the number it linked and the account gets its own card.
+
+Cancel or close the window before scanning and the unfinished account is removed again.
 
 <p align="center">
-  <img src="docs/screenshots/add-account.png" width="400" alt="Naming a new account">
-  <img src="docs/screenshots/link-qr.png" width="400" alt="QR code for the new account">
+  <img src="docs/screenshots/add-name.png" width="270" alt="Add account: name it">
+  <img src="docs/screenshots/add-scan.png" width="270" alt="Add account: scan the QR code">
+  <img src="docs/screenshots/add-done.png" width="270" alt="Add account: linked">
 </p>
 
 - Each account has its own socket, session, message cache and outbox, all run by the one
