@@ -148,7 +148,7 @@ private struct NameStep: View {
             ErrorLine(text: model.wizardError)
 
             HStack {
-                Button("Cancel", action: close).buttonStyle(PillButton(color: Theme.slate)).keyboardShortcut(.cancelAction)
+                Button(action: close) { Label("Cancel", systemImage: "xmark") }.buttonStyle(PillButton(color: Theme.red)).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(action: create) {
                     HStack(spacing: 6) {
@@ -190,10 +190,10 @@ private struct ScanStep: View {
             ErrorLine(text: model.wizardError)
 
             HStack {
-                Button("Cancel") {
+                Button {
                     Task { await model.wizardCancel(); close() }
-                }
-                .buttonStyle(PillButton(color: Theme.slate))
+                } label: { Label("Cancel", systemImage: "xmark") }
+                .buttonStyle(PillButton(color: Theme.red))
                 .keyboardShortcut(.cancelAction)
                 Spacer()
                 if model.wizardAccount?.qr != nil {

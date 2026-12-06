@@ -68,13 +68,18 @@ itself; after 3 minutes unscanned it stops, and **Show a new QR code** starts ag
 
 ### Connected
 
-One card per account: who it is linked as, how long it has been up, how many chats are
-cached, the last message that came in (proof that traffic flows), and its buttons:
+One card per account. Its title is the account's name (`WhatsApp: Personal`) and the first
+line is the number and WhatsApp profile name it is linked as, so you always know which
+WhatsApp a card is. Below that: how long it has been up, how many chats are cached, the
+last message that came in (proof that traffic flows), and its buttons:
 
+- **✎** (beside the status): rename the account. The name is a tag for you and for Codex
+  and Claude ("send it from my Personal WhatsApp"); it does not change anything in
+  WhatsApp. Enter saves, Esc or the red **Cancel** backs out. Works for the main account too.
 - **Reconnect**: drop the WhatsApp connection and open a fresh one (no new QR).
 - **Disconnect**: unlink this Mac from that number (asks first; old session files are kept
   aside, not deleted). Linking again needs a new QR scan.
-- **⋯**: rename the account, or remove an extra account.
+- **⋯**: rename, or remove an extra account.
 
 The footer restarts the background service (**↻**), opens its log, shares the install line,
 shows About, and quits the menu bar app (the service keeps running).
@@ -101,7 +106,8 @@ Link a second number (a work phone, a WhatsApp Business number) to the same rela
    the phone is already linked here, **New code** tries again.
 3. **Done**: the window shows the number it linked and the account gets its own card.
 
-Cancel or close the window before scanning and the unfinished account is removed again.
+The red **Cancel** (or closing the window) before scanning removes the unfinished account
+again. Rename an account later with **✎** on its card.
 
 <p align="center">
   <img src="docs/screenshots/add-name.png" width="270" alt="Add account: name it">

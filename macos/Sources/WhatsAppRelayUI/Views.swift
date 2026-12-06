@@ -113,19 +113,36 @@ struct AccountCard: View {
 
     var body: some View {
         Card(title: title, symbol: account.main ? "person.crop.circle.fill" : "person.crop.circle.badge.plus",
-             tint: health.color, trailing: AnyView(Pill(text: RelayModel.shortStatus(account), color: health.color))) {
+             tint: health.color, trailing: AnyView(HStack(spacing: 6) {
+                Button { startRename() } label: { Image(systemName: "pencil") }
+                    .buttonStyle(PillButton(color: Theme.blue))
+                    .help("Rename this account (the name Codex and Claude use for it)")
+                Pill(text: RelayModel.shortStatus(account), color: health.color)
+             })) {
             if renaming {
                 HStack(spacing: 6) {
-                    TextField("Account name", text: $newName).textFieldStyle(.roundedBorder)
+                    TextField("Account name, e.g. Personal", text: $newName).textFieldStyle(.roundedBorder)
                         .onSubmit(saveName)
-                    Button("Save", action: saveName).buttonStyle(FilledButton(color: Theme.blue))
-                    Button("Cancel") { renaming = false }.buttonStyle(PillButton(color: Theme.slate))
+                        .onExitCommand { renaming = false }
+                    Button { saveName() } label: { Label("Save", systemImage: "checkmark") }.buttonStyle(FilledButton(color: Theme.green))
+                    Button { renaming = false } label: { Label("Cancel", systemImage: "xmark") }.buttonStyle(PillButton(color: Theme.red))
                 }
             }
 
-            if let user = account.user, model.isMultiAccount {
-                Text(account.userName.map { "\($0) · \(RelayModel.prettyUser(user))" } ?? RelayModel.prettyUser(user))
-                    .font(.callout.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+            // Which WhatsApp this card is: the number (and profile name) it is linked as.
+            if let user = account.user {
+                HStack(spacing: 6) {
+                    Image(systemName: "phone.fill").font(.caption).foregroundStyle(Theme.brand)
+                    Text(RelayModel.prettyUser(user)).font(.callout.weight(.semibold).monospacedDigit())
+                    if let name = account.userName {
+                        Text("· \(name)").font(.callout).foregroundStyle(.secondary)
+                    }
+                    if account.main && model.isMultiAccount {
+                        Pill(text: "Default", color: Theme.slate)
+                    }
+                }
+                .lineLimit(1)
+                .textSelection(.enabled)
             }
             if account.status != "connected" {
                 Text(RelayModel.headline(account)).font(.body.weight(.semibold)).foregroundStyle(health.color)
@@ -162,7 +179,7 @@ struct AccountCard: View {
                 }
                 Spacer()
                 Menu {
-                    Button("Rename…") { newName = account.label; renaming = true }
+                    Button("Rename…") { startRename() }
                     if !account.main {
                         Divider()
                         Button("Remove account…", role: .destructive) { confirmRemove = true }
@@ -186,7 +203,12 @@ struct AccountCard: View {
     }
 
     private var title: String {
-        model.isMultiAccount || !account.main ? account.label : "Connection"
+        "WhatsApp: \(account.label)"
+    }
+
+    private func startRename() {
+        newName = account.label
+        renaming = true
     }
 
     private func saveName() {
