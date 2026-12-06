@@ -60,7 +60,9 @@ readonly STAMP="$(date +%Y%m%d-%H%M%S)"
 
 log() { printf '==> %s\n' "$*"; }
 remote_cmd() { printf '.local/bin/whatsapp-relay %s' "$*"; }
-pi_ssh() { PATH="${SSH_PATH}" ssh -o BatchMode=yes -o ConnectTimeout=30 "${REMOTE}" "$@"; }
+# stdin stays out of ssh: under `curl ... | bash` it is the script itself.
+pi_ssh() { PATH="${SSH_PATH}" ssh -o BatchMode=yes -o ConnectTimeout=30 "${REMOTE}" "$@" </dev/null; }
+pi_ssh_stdin() { PATH="${SSH_PATH}" ssh -o BatchMode=yes -o ConnectTimeout=30 "${REMOTE}" "$@"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 find_node() {
@@ -373,10 +375,16 @@ setup_pi() {
   local tz tty_flag=()
   tz="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')"
   PATH="${SSH_PATH}" scp -q -o BatchMode=yes "${REPO_ROOT}/scripts/install-pi.sh" "${REMOTE}:/tmp/whatsapp-relay-install-pi.sh"
-  [[ -t 0 && -t 1 ]] && tty_flag=(-t)
+  # A terminal lets the Pi ask for its sudo password (first install only), also when
+  # this script itself came through `curl ... | bash`.
+  local input=/dev/null
+  if [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
+    tty_flag=(-t)
+    input=/dev/tty
+  fi
   PATH="${SSH_PATH}" ssh "${tty_flag[@]}" -o ConnectTimeout=30 "${REMOTE}" \
     "bash /tmp/whatsapp-relay-install-pi.sh --no-link --tz '${tz}'; rc=\$?; rm -f /tmp/whatsapp-relay-install-pi.sh; exit \$rc" \
-    || die "the Pi install failed (see above)"
+    <"${input}" || die "the Pi install failed (see above)"
 
   # Never two services on one WhatsApp session.
   stop_local_agent
@@ -388,7 +396,7 @@ setup_pi() {
     log "Copying this Mac's WhatsApp session to ${REMOTE} (no new QR scan; the Mac keeps its copy)"
     pi_ssh "$(remote_cmd stop)"
     COPYFILE_DISABLE=1 tar -czf - --no-mac-metadata -C "${DATA_DIR}" "${SESSION_EXCLUDES[@]}" . \
-      | pi_ssh "tar -xzf - --warning=no-unknown-keyword -C '${remote_data}' && chmod -R go-rwx '${remote_data}'"
+      | pi_ssh_stdin "tar -xzf - --warning=no-unknown-keyword -C '${remote_data}' && chmod -R go-rwx '${remote_data}'"
     pi_ssh "$(remote_cmd start)"
   fi
 

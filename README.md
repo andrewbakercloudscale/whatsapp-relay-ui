@@ -156,8 +156,10 @@ A locked Mac is fine, but a sleeping or closed one is not: the service sleeps wi
 keep WhatsApp (and scheduled messages) going regardless, run the service on a Raspberry Pi
 or any always on Linux box with systemd, and keep using everything from the Mac:
 
+Paste this in Terminal on the Mac (it installs or updates the Mac side too):
+
 ```
-bash ~/.local/share/whatsapp-relay-ui/scripts/install-macos.sh --pi pi
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/get.sh | bash -s -- --pi pi
 ```
 
 `pi` is any host you can `ssh` to without a password (an entry in `~/.ssh/config` is
@@ -177,7 +179,8 @@ fine, including a Cloudflare tunnel). The script:
 Updates (About → Update now, or the install line) keep Pi mode and update the Pi too.
 On the Pi, `whatsapp-relay status | link | add <name> | logs | restart` manage it
 without the Mac (`link` prints the QR code in the terminal). To bring the service back
-to the Mac, with the Pi's session: `install-macos.sh --local`. On a Pi on its own:
+to the Mac, with the Pi's session, paste the same line with `--local` in place of
+`--pi pi`. On a Pi on its own:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/install-pi.sh | bash
