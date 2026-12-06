@@ -56,7 +56,7 @@ async function quarantineFailedCommand(command, error, failedDir) {
 
 export async function enqueueControllerCommand(
   { type, payload },
-  { outboxDir = controllerOutboxDir } = {}
+  { outboxDir = controllerOutboxDir, notBefore = null } = {}
 ) {
   if (!type) {
     throw new Error("Controller command type is required.");
@@ -69,7 +69,9 @@ export async function enqueueControllerCommand(
     id,
     type,
     payload: payload ?? {},
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    // A scheduled command stays in the outbox until then.
+    ...(notBefore ? { notBefore: new Date(notBefore).toISOString() } : {})
   };
 
   const finalPath = path.join(outboxDir, commandFileName(id));
@@ -112,6 +114,10 @@ export async function drainControllerCommands(
       continue;
     }
 
+    if (command.notBefore && Date.parse(command.notBefore) > Date.now()) {
+      continue;
+    }
+
     try {
       await handler(command);
       await fs.unlink(filePath).catch(() => {});
@@ -123,5 +129,32 @@ export async function drainControllerCommands(
       await quarantineFailedCommand(command, error, failedDir);
       await fs.unlink(filePath).catch(() => {});
     }
+  }
+}
+
+/** Commands that are waiting for their notBefore time, soonest first. */
+export async function listScheduledCommands({ outboxDir = controllerOutboxDir } = {}) {
+  const entries = await fs.readdir(outboxDir).catch(() => []);
+  const scheduled = [];
+  for (const name of entries) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const command = JSON.parse(await fs.readFile(path.join(outboxDir, name), "utf8"));
+      if (command.notBefore) scheduled.push(command);
+    } catch {
+      // being written or already sent
+    }
+  }
+  return scheduled.sort((a, b) => Date.parse(a.notBefore) - Date.parse(b.notBefore));
+}
+
+/** Remove a queued command by id; false when it is gone (sent or never existed). */
+export async function cancelCommand(id, { outboxDir = controllerOutboxDir } = {}) {
+  if (!/^[\w.-]+$/.test(String(id))) return false;
+  try {
+    await fs.unlink(path.join(outboxDir, commandFileName(id)));
+    return true;
+  } catch {
+    return false;
   }
 }

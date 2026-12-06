@@ -262,7 +262,8 @@ struct AboutView: View {
                 linkRow("Built on", "codex-whatsapp-relay by Adolfo Builes", "arrow.triangle.branch", Theme.teal, Project.upstream)
                 linkRow("Licence", "MIT", "checkmark.seal.fill", Theme.green, Project.licence)
             }
-            Text("Your messages stay on this Mac. The service talks only to WhatsApp, and the admin API listens on 127.0.0.1 behind a token. Message previews are shown here and never written to disk by the service.")
+            Text(RelayConfig.remote.map { "The service runs on \($0) and your messages stay there and on this Mac. It talks only to WhatsApp; its admin API listens on the Pi's 127.0.0.1 behind a token, reached through an ssh tunnel. Message previews are shown here and never written to disk by the service." }
+                 ?? "Your messages stay on this Mac. The service talks only to WhatsApp, and the admin API listens on 127.0.0.1 behind a token. Message previews are shown here and never written to disk by the service.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -307,7 +308,8 @@ struct AboutView: View {
             ("Installed at", Bundle.main.bundlePath),
             ("Built from", AppInfo.source ?? "?"),
             ("Data folder", RelayConfig.dataDir.path),
-            ("Service", "\(RelayConfig.launchdLabel), 127.0.0.1:\(RelayConfig.port)"),
+            ("Service", RelayConfig.remote.map { "systemd whatsapp-relay on \($0), ssh tunnel \(RelayConfig.tunnelLabel) to 127.0.0.1:\(RelayConfig.port)" }
+                ?? "\(RelayConfig.launchdLabel), 127.0.0.1:\(RelayConfig.port)"),
             ("macOS", "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"),
         ]
     }

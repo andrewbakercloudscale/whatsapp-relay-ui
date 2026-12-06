@@ -66,6 +66,7 @@ struct HeaderView: View {
 
     private var subtitle: String {
         var parts = ["v\(AppInfo.version)"]
+        if let remote = RelayConfig.remote { parts.append("on \(remote)") }
         if model.isMultiAccount {
             parts.append("\(model.accounts.count) accounts")
         } else if let only = model.accounts.first, let user = only.user {
@@ -380,7 +381,7 @@ struct FooterView: View {
                 .toggleStyle(.checkbox).font(.callout)
             Spacer()
             Button { Task { await model.restartService() } } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(PillButton(color: Theme.slate)).help("Restart the background service")
+                .buttonStyle(PillButton(color: Theme.slate)).help("Restart the background service on \(RelayConfig.whereLabel)")
             Button { model.openLog() } label: { Image(systemName: "doc.text.magnifyingglass") }
                 .buttonStyle(PillButton(color: Theme.slate)).help("Open the service log")
             Button { AboutWindow.show() } label: {

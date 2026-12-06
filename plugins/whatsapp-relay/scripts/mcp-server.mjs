@@ -9,7 +9,12 @@ import {
   normalizePermissionLevel,
   resolvePermissionLevel
 } from "./controller-permissions.mjs";
-import { enqueueControllerCommand } from "./controller-outbox.mjs";
+import {
+  cancelCommand,
+  enqueueControllerCommand,
+  listScheduledCommands
+} from "./controller-outbox.mjs";
+import { describeDue, directJid, resolveSendTime } from "./send-target.mjs";
 import {
   getControllerProcessStatus,
   startControllerDaemon,
@@ -702,32 +707,89 @@ server.tool(
   }
 );
 
+/**
+ * The chat to send to: a cached chat by id or name, else a phone number or WhatsApp id,
+ * which starts a new chat. Numbers are checked with the relay host when it can.
+ */
+async function resolveSendTarget({ chatId, chatName, phone }, context) {
+  if (!phone) {
+    try {
+      return { chat: resolveChatOrError({ chatId, chatName }, context.store), isNew: false };
+    } catch (error) {
+      if (/^Multiple chats/.test(error.message)) throw error;
+      const jid = directJid(chatId ?? chatName);
+      if (!jid) {
+        throw new Error(
+          `${error.message} To start a new chat, pass phone in international format (e.g. +27 82 123 4567).`
+        );
+      }
+      phone = chatId ?? chatName;
+    }
+  }
+
+  let jid = directJid(phone);
+  if (!jid) throw new Error(`"${phone}" is not a phone number in international format or a WhatsApp id.`);
+
+  let verified = false;
+  if (jid.endsWith("@s.whatsapp.net") && context.bridgeState.relayHost) {
+    try {
+      const found = await relayHostRequest(
+        "POST",
+        `/v1/accounts/${encodeURIComponent(context.account.id)}/lookup`,
+        { body: { phone: jid.split("@")[0] }, timeoutMs: 15_000 }
+      );
+      if (!found.exists) throw Object.assign(new Error(`+${found.phone} is not on WhatsApp.`), { notOnWhatsApp: true });
+      jid = found.jid ?? jid;
+      verified = true;
+    } catch (error) {
+      if (error.notOnWhatsApp) throw error;
+      // Not connected right now: queue it unverified; it sends once the account is back.
+    }
+  }
+
+  const known = context.store.resolveChat({ chatId: jid }).match;
+  const chat = known ?? { id: jid, displayName: `+${jid.split("@")[0]}` };
+  return { chat, isNew: !known, verified };
+}
+
 server.tool(
   "whatsapp_send_message",
-  "Send a text message to a WhatsApp chat identified by id or name.",
+  [
+    "Send a text message on WhatsApp.",
+    "To an existing chat: chatId or chatName. To anyone else: phone in international format (e.g. +27 82 123 4567), which starts a new chat; no app or screen needed.",
+    "To send later: sendAt (ISO 8601 with offset, e.g. 2026-05-01T19:30:00+02:00) or delayMinutes. Scheduled messages wait in the relay service and go out on time even if the computer that asked is asleep or locked.",
+    "See whatsapp_list_scheduled and whatsapp_cancel_scheduled."
+  ].join(" "),
   {
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
+    phone: z.string().min(1).optional().describe("Phone number in international format, for a chat that does not exist yet."),
     text: z.string().min(1).max(4000),
+    sendAt: z.string().min(1).optional().describe("When to send, ISO 8601 with a UTC offset. Omit to send now."),
+    delayMinutes: z.number().positive().optional().describe("Send this many minutes from now."),
     account: ACCOUNT_PARAM
   },
-  async ({ chatId, chatName, text, account }) => {
+  async ({ chatId, chatName, phone, text, sendAt, delayMinutes, account }) => {
     try {
+      if (!chatId && !chatName && !phone) throw new Error("Give chatId, chatName or phone.");
       const context = await accountContext(account);
-      const chat = resolveChatOrError({ chatId, chatName }, context.store);
+      const { chat, isNew, verified } = await resolveSendTarget({ chatId, chatName, phone }, context);
+      const due = resolveSendTime({ sendAt, delayMinutes });
       const { bridgeState } = context;
       const from = context.multi ? ` from ${context.account.label}` : "";
+      const fresh = isNew ? ` (new chat${verified ? ", number is on WhatsApp" : ", number not checked yet"})` : "";
 
       if (bridgeState.ownsLiveSession) {
-        await enqueueControllerCommand(
+        const command = await enqueueControllerCommand(
           {
             type: "send_message",
             payload: {
               chatId: chat.id,
+              chatName: chat.displayName,
               text
             }
           },
-          { outboxDir: context.account.paths.outboxDir }
+          { outboxDir: context.account.paths.outboxDir, notBefore: due }
         );
         const hostStatus = context.hostAccount?.status ?? bridgeState.relayHost?.status;
         const via = bridgeState.relayHost ? "the WhatsApp Relay host" : "the controller bridge";
@@ -735,14 +797,65 @@ server.tool(
           hostStatus && hostStatus !== "connected"
             ? ` WARNING: this account is ${hostStatus}; the message will send once it reconnects.`
             : "";
+        if (due) {
+          return textResult(
+            `Scheduled message${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
+          );
+        }
         return textResult(
-          `Queued message${from} to ${chat.displayName} (${chat.id}) through ${via}.${warning}`
+          `Queued message${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`
         );
       }
 
+      if (due) {
+        throw new Error("Scheduling needs the WhatsApp Relay service (menu bar app), which is not running.");
+      }
       const socket = await runtime.ensureConnected();
       await socket.sendMessage(chat.id, { text });
-      return textResult(`Sent message to ${chat.displayName} (${chat.id}).`);
+      return textResult(`Sent message to ${chat.displayName} (${chat.id})${fresh}.`);
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_list_scheduled",
+  "List WhatsApp messages scheduled with sendAt or delayMinutes that have not gone out yet.",
+  { account: ACCOUNT_PARAM },
+  async ({ account }) => {
+    try {
+      const context = await accountContext(account);
+      const scheduled = await listScheduledCommands({ outboxDir: context.account.paths.outboxDir });
+      if (!scheduled.length) {
+        return textResult(withAccount(context, ["No scheduled messages."]).join("\n"));
+      }
+      return textResult(
+        withAccount(context, [
+          ...scheduled.map((command) => {
+            const { chatId, chatName, text } = command.payload ?? {};
+            const preview = String(text ?? "").replace(/\s+/g, " ").slice(0, 80);
+            return `- ${describeDue(new Date(command.notBefore))} to ${chatName ?? chatId} (${chatId}): "${preview}" id: ${command.id}`;
+          })
+        ]).join("\n")
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_cancel_scheduled",
+  "Cancel a scheduled WhatsApp message by the id whatsapp_send_message or whatsapp_list_scheduled gave.",
+  { id: z.string().min(1), account: ACCOUNT_PARAM },
+  async ({ id, account }) => {
+    try {
+      const context = await accountContext(account);
+      const removed = await cancelCommand(id, { outboxDir: context.account.paths.outboxDir });
+      return removed
+        ? textResult(`Cancelled scheduled message ${id}.`)
+        : textResult(`No scheduled message ${id}: it has already been sent or cancelled.`, { isError: true });
     } catch (error) {
       return textResult(error.message, { isError: true });
     }

@@ -16,6 +16,15 @@ enum RelayConfig {
     static var port: Int { Int(string("WARelayPort", fallback: "47321")) ?? 47321 }
     static var tokenFile: URL { dataDir.appendingPathComponent("relay-host.token") }
     static var logFile: URL { dataDir.appendingPathComponent("relay-host.log") }
+
+    /// The ssh host running the service (Pi mode, `install-macos.sh --pi`), or nil when it runs on this Mac.
+    static var remote: String? {
+        let value = string("WARelayRemote", fallback: "").trimmingCharacters(in: .whitespaces)
+        return value.isEmpty ? nil : value
+    }
+    static var tunnelLabel: String { string("WARelayTunnelLabel", fallback: "com.andrewbaker.whatsapp-relay.tunnel") }
+    /// Where the service runs, for labels: "this Mac" or the ssh host.
+    static var whereLabel: String { remote ?? "this Mac" }
 }
 
 struct HostEvent: Decodable, Hashable {
@@ -98,7 +107,9 @@ enum RelayError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .serviceDown(let why): return "Relay service is not running (\(why))."
+        case .serviceDown(let why):
+            if let remote = RelayConfig.remote { return "Can't reach the relay on \(remote) (\(why)). Is the Pi up and the tunnel connected?" }
+            return "Relay service is not running (\(why))."
         case .http(let code, let message): return message.isEmpty ? "Relay host error \(code)" : message
         }
     }
@@ -159,10 +170,14 @@ struct RelayClient {
 /// launchd control for the host process.
 enum ServiceControl {
     @discardableResult
-    static func run(_ args: [String]) -> (Int32, String) {
+    static func run(_ args: [String], tool: String = "/bin/launchctl") -> (Int32, String) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = args
+        // ssh's ProxyCommand may need Homebrew tools (cloudflared); apps get a bare PATH.
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        process.environment = env
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -175,8 +190,20 @@ enum ServiceControl {
     static var target: String { "gui/\(getuid())/\(RelayConfig.launchdLabel)" }
     static var plist: String { NSHomeDirectory() + "/Library/LaunchAgents/\(RelayConfig.launchdLabel).plist" }
 
+    /// Run the Pi's `whatsapp-relay` command over ssh.
+    static func remote(_ command: String) -> (Int32, String) {
+        guard let host = RelayConfig.remote else { return (-1, "not in Pi mode") }
+        return run(["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", host, ".local/bin/whatsapp-relay \(command)"], tool: "/usr/bin/ssh")
+    }
+
     /// Restart the host, loading the agent first if it was booted out.
     static func restart() -> String? {
+        if let host = RelayConfig.remote {
+            let (code, output) = remote("restart")
+            // Reconnect the tunnel too: a stale one is the usual reason for "can't reach".
+            run(["kickstart", "-k", "gui/\(getuid())/\(RelayConfig.tunnelLabel)"])
+            return code == 0 ? nil : "Restart on \(host) failed: \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
+        }
         let (code, output) = run(["kickstart", "-k", target])
         if code == 0 { return nil }
         let (bootCode, bootOutput) = run(["bootstrap", "gui/\(getuid())", plist])

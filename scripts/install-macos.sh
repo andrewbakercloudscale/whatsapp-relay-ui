@@ -5,7 +5,8 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: bash scripts/install-macos.sh [--no-codex] [--no-claude] [--no-migrate] [--help]
+Usage: bash scripts/install-macos.sh [--no-codex] [--no-claude] [--no-migrate]
+                                    [--pi <ssh host> [--fresh] | --local] [--help]
 
   1. Copies auth + message cache from the old Codex install
      (~/.codex/plugins/whatsapp-relay) into this checkout's data dir, once.
@@ -21,6 +22,17 @@ Usage: bash scripts/install-macos.sh [--no-codex] [--no-claude] [--no-migrate] [
   --no-codex    skip step 4
   --no-claude   skip step 5
   --no-migrate  skip step 1
+
+Optional: run the service on a Raspberry Pi instead, so WhatsApp keeps working
+while this Mac sleeps or is locked:
+
+  --pi HOST     install the service on HOST (an ssh host, e.g. pi) with systemd,
+                stop it here, copy this Mac's WhatsApp session to it (no new QR
+                scan), and point the menu bar app (through an ssh tunnel), Codex,
+                Claude Code and Claude Desktop at it. Later runs keep this mode.
+  --fresh       with --pi: do not copy the session; link the Pi with a QR code
+  --local       go back to running the service on this Mac, copying the Pi's
+                session back (unless --fresh)
 USAGE
 }
 
@@ -36,9 +48,19 @@ readonly APP_DIR="${HOME}/Applications/WhatsApp Relay UI.app"
 # The app's name before it became WhatsApp Relay UI; removed on update.
 readonly OLD_APP_DIR="${HOME}/Applications/WhatsApp Relay.app"
 readonly PORT="47321"
+readonly REPO_SLUG="andrewbakercloudscale/whatsapp-relay-ui"
+# Pi mode: the ssh host is kept here, so updates stay in that mode.
+readonly REMOTE_FILE="${DATA_DIR}/relay-remote"
+readonly TUNNEL_LABEL="com.andrewbaker.whatsapp-relay.tunnel"
+readonly TUNNEL_PLIST="${HOME}/Library/LaunchAgents/${TUNNEL_LABEL}.plist"
+# ssh run by launchd, the app and Claude Desktop needs Homebrew tools (cloudflared) too.
+readonly SSH_PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+REMOTE=""
 readonly STAMP="$(date +%Y%m%d-%H%M%S)"
 
 log() { printf '==> %s\n' "$*"; }
+remote_cmd() { printf '.local/bin/whatsapp-relay %s' "$*"; }
+pi_ssh() { PATH="${SSH_PATH}" ssh -o BatchMode=yes -o ConnectTimeout=30 "${REMOTE}" "$@"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 find_node() {
@@ -201,6 +223,8 @@ build_app() {
   <key>WARelayDataDir</key><string>${DATA_DIR}</string>
   <key>WARelayLaunchdLabel</key><string>${LABEL}</string>
   <key>WARelayPort</key><string>${PORT}</string>
+  <key>WARelayRemote</key><string>${REMOTE}</string>
+  <key>WARelayTunnelLabel</key><string>${TUNNEL_LABEL}</string>
 </dict>
 </plist>
 INFO_EOF
@@ -211,22 +235,11 @@ INFO_EOF
 write_mcp_json() {
   local node="$1" target="$2"
   [[ -f "${target}" ]] && cp -p "${target}" "${target}.bak-${STAMP}"
-  cat > "${target}" <<MCP_EOF
-{
-  "mcpServers": {
-    "whatsapp-relay": {
-      "type": "stdio",
-      "command": "${node}",
-      "args": [
-        "${PLUGIN_DIR}/scripts/mcp-server.mjs"
-      ],
-      "env": {
-        "WHATSAPP_RELAY_DATA_DIR": "${DATA_DIR}"
-      }
-    }
-  }
-}
-MCP_EOF
+  "${node}" -e '
+    const [file, server] = process.argv.slice(1);
+    const data = { mcpServers: { "whatsapp-relay": JSON.parse(server) } };
+    require("fs").writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
+  ' "${target}" "$(mcp_server_json "${node}")"
 }
 
 repoint_codex() {
@@ -292,15 +305,20 @@ register_codex_plugin() {
 
 # Anthropic clients speak the same stdio MCP protocol, so they run the same server;
 # it talks to the one relay host, so several clients never fight over the socket.
+# In Pi mode the server runs on the Pi, next to the service and its files, over ssh.
 mcp_server_json() {
   local node="$1"
   "${node}" -e '
-    const [node, script, dataDir] = process.argv.slice(1);
-    process.stdout.write(JSON.stringify({
-      type: "stdio", command: node, args: [script],
-      env: { WHATSAPP_RELAY_DATA_DIR: dataDir },
-    }));
-  ' "${node}" "${PLUGIN_DIR}/scripts/mcp-server.mjs" "${DATA_DIR}"
+    const [node, script, dataDir, remote, remoteCmd, sshPath] = process.argv.slice(1);
+    const server = remote
+      ? {
+          type: "stdio", command: "/usr/bin/ssh",
+          args: ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", remote, remoteCmd],
+          env: { PATH: sshPath },
+        }
+      : { type: "stdio", command: node, args: [script], env: { WHATSAPP_RELAY_DATA_DIR: dataDir } };
+    process.stdout.write(JSON.stringify(server));
+  ' "${node}" "${PLUGIN_DIR}/scripts/mcp-server.mjs" "${DATA_DIR}" "${REMOTE}" "$(remote_cmd mcp)" "${SSH_PATH}"
 }
 
 register_claude() {
@@ -331,41 +349,184 @@ register_claude() {
   fi
 }
 
+stop_local_agent() {
+  launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
+  # Gone from LaunchAgents too, or it starts again at the next login.
+  rm -f "${PLIST}"
+}
+
+stop_tunnel() {
+  launchctl bootout "gui/$(id -u)/${TUNNEL_LABEL}" 2>/dev/null || true
+  rm -f "${TUNNEL_PLIST}"
+}
+
+# Files that belong to one running service, not to the WhatsApp session.
+readonly SESSION_EXCLUDES=(--exclude=./relay-host.log --exclude=./relay-host.json --exclude=./relay-host.token
+  --exclude=./relay-remote --exclude=./update.log --exclude='./*.bak-*' --exclude=./relay-host.pi.log)
+
+setup_pi() {
+  local copy_session="$1"
+  log "Checking ssh to ${REMOTE}"
+  pi_ssh true || die "cannot ssh to ${REMOTE} without a password. Check: ssh ${REMOTE}"
+
+  log "Installing the relay service on ${REMOTE}"
+  local tz tty_flag=()
+  tz="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')"
+  PATH="${SSH_PATH}" scp -q -o BatchMode=yes "${REPO_ROOT}/scripts/install-pi.sh" "${REMOTE}:/tmp/whatsapp-relay-install-pi.sh"
+  [[ -t 0 && -t 1 ]] && tty_flag=(-t)
+  PATH="${SSH_PATH}" ssh "${tty_flag[@]}" -o ConnectTimeout=30 "${REMOTE}" \
+    "bash /tmp/whatsapp-relay-install-pi.sh --no-link --tz '${tz}'; rc=\$?; rm -f /tmp/whatsapp-relay-install-pi.sh; exit \$rc" \
+    || die "the Pi install failed (see above)"
+
+  # Never two services on one WhatsApp session.
+  stop_local_agent
+
+  local remote_data
+  remote_data="$(pi_ssh "$(remote_cmd datadir)")"
+  if (( copy_session )) && [[ -f "${DATA_DIR}/auth/creds.json" ]] \
+      && ! pi_ssh "test -f '${remote_data}/auth/creds.json'"; then
+    log "Copying this Mac's WhatsApp session to ${REMOTE} (no new QR scan; the Mac keeps its copy)"
+    pi_ssh "$(remote_cmd stop)"
+    COPYFILE_DISABLE=1 tar -czf - --no-mac-metadata -C "${DATA_DIR}" "${SESSION_EXCLUDES[@]}" . \
+      | pi_ssh "tar -xzf - --warning=no-unknown-keyword -C '${remote_data}' && chmod -R go-rwx '${remote_data}'"
+    pi_ssh "$(remote_cmd start)"
+  fi
+
+  mkdir -p "${DATA_DIR}"
+  pi_ssh "$(remote_cmd token)" > "${DATA_DIR}/relay-host.token.new"
+  [[ -s "${DATA_DIR}/relay-host.token.new" ]] || die "could not read the Pi's admin token"
+  mv "${DATA_DIR}/relay-host.token.new" "${DATA_DIR}/relay-host.token"
+  chmod 600 "${DATA_DIR}/relay-host.token"
+  printf '%s\n' "${REMOTE}" > "${REMOTE_FILE}"
+  install_tunnel
+}
+
+# The menu bar app talks to 127.0.0.1:47321 as always; launchd keeps an ssh tunnel
+# from there to the Pi's admin API (which itself listens on the Pi's 127.0.0.1 only).
+install_tunnel() {
+  log "Installing ssh tunnel ${TUNNEL_LABEL} to ${REMOTE}"
+  cat > "${TUNNEL_PLIST}" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${TUNNEL_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/ssh</string>
+    <string>-N</string>
+    <string>-o</string><string>BatchMode=yes</string>
+    <string>-o</string><string>ExitOnForwardFailure=yes</string>
+    <string>-o</string><string>ServerAliveInterval=15</string>
+    <string>-o</string><string>ServerAliveCountMax=3</string>
+    <string>-o</string><string>ConnectTimeout=30</string>
+    <string>-L</string><string>127.0.0.1:${PORT}:127.0.0.1:${PORT}</string>
+    <string>${REMOTE}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>${SSH_PATH}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>${DATA_DIR}/tunnel.log</string>
+  <key>StandardErrorPath</key><string>${DATA_DIR}/tunnel.log</string>
+</dict>
+</plist>
+PLIST_EOF
+  plutil -lint "${TUNNEL_PLIST}" >/dev/null
+  launchctl bootout "gui/$(id -u)/${TUNNEL_LABEL}" 2>/dev/null || true
+  local attempt
+  for attempt in $(seq 1 30); do
+    launchctl print "gui/$(id -u)/${TUNNEL_LABEL}" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  launchctl bootstrap "gui/$(id -u)" "${TUNNEL_PLIST}"
+}
+
+# Back from the Pi: stop it there and bring its (newer) session home.
+leave_pi() {
+  local old="$1" copy_session="$2"
+  REMOTE="${old}"
+  log "Leaving Pi mode (${old})"
+  stop_tunnel
+  if pi_ssh true 2>/dev/null; then
+    pi_ssh "$(remote_cmd disable)" || true
+    local remote_data
+    remote_data="$(pi_ssh "$(remote_cmd datadir)")"
+    if (( copy_session )) && pi_ssh "test -f '${remote_data}/auth/creds.json'"; then
+      log "Copying the Pi's WhatsApp session back (this Mac's old copy: ${DATA_DIR}.bak-${STAMP})"
+      [[ -d "${DATA_DIR}" ]] && cp -Rp "${DATA_DIR}" "${DATA_DIR}.bak-${STAMP}"
+      mkdir -p "${DATA_DIR}"
+      pi_ssh "tar -czf - -C '${remote_data}' $(printf '%q ' "${SESSION_EXCLUDES[@]}") ." | tar -xzf - -C "${DATA_DIR}"
+    fi
+  else
+    log "WARNING: ${old} is not reachable; stop it there yourself (whatsapp-relay disable) before it fights this Mac for the session"
+  fi
+  rm -f "${REMOTE_FILE}"
+  REMOTE=""
+}
+
 wait_for_host() {
   local attempt
-  for attempt in $(seq 1 20); do
+  for attempt in $(seq 1 45); do
     if curl -fsS "http://127.0.0.1:${PORT}/v1/health" >/dev/null 2>&1; then
       log "Relay host is up on 127.0.0.1:${PORT}"
       return 0
     fi
     sleep 1
   done
+  if [[ -n "${REMOTE}" ]]; then
+    die "The Pi's relay did not answer through the tunnel; see ${DATA_DIR}/tunnel.log and: ssh ${REMOTE} $(remote_cmd logs)"
+  fi
   die "Relay host did not answer on port ${PORT}; see ${DATA_DIR}/relay-host.log"
 }
 
 main() {
-  local do_codex=1 do_claude=1 do_migrate=1 arg
-  for arg in "$@"; do
-    case "${arg}" in
+  local do_codex=1 do_claude=1 do_migrate=1 copy_session=1 want_pi="" want_local=0
+  while (( $# )); do
+    case "$1" in
       --no-codex) do_codex=0 ;;
       --no-claude) do_claude=0 ;;
       --no-migrate) do_migrate=0 ;;
+      --pi) want_pi="${2:-}"; [[ -n "${want_pi}" && "${want_pi}" != -* ]] || die "--pi needs an ssh host, e.g. --pi pi"; shift ;;
+      --fresh) copy_session=0 ;;
+      --local) want_local=1 ;;
       -h|--help) usage; exit 0 ;;
-      *) usage; die "unknown option ${arg}" ;;
+      *) usage; die "unknown option $1" ;;
     esac
+    shift
   done
+  [[ -n "${want_pi}" ]] && (( want_local )) && die "--pi and --local together make no sense"
 
-  local node
+  local node current_remote=""
   node="$(find_node)" || die "node not found"
   [[ -d "${REPO_ROOT}/node_modules" ]] || (cd "${REPO_ROOT}" && npm ci)
+  [[ -f "${REMOTE_FILE}" ]] && current_remote="$(head -1 "${REMOTE_FILE}")"
 
-  (( do_migrate )) && migrate_data
-  install_agent "${node}"
+  if (( want_local )) && [[ -n "${current_remote}" ]]; then
+    leave_pi "${current_remote}" "${copy_session}"
+  elif [[ -n "${want_pi}" ]]; then
+    [[ -n "${current_remote}" && "${current_remote}" != "${want_pi}" ]] && leave_pi "${current_remote}" 0
+    REMOTE="${want_pi}"
+  elif [[ -n "${current_remote}" ]]; then
+    REMOTE="${current_remote}"
+    copy_session=0
+  fi
+
+  if [[ -n "${REMOTE}" ]]; then
+    setup_pi "${copy_session}"
+  else
+    stop_tunnel
+    (( do_migrate )) && migrate_data
+    install_agent "${node}"
+  fi
   wait_for_host
   build_app
   (( do_codex )) && repoint_codex "${node}"
   (( do_claude )) && register_claude "${node}"
 
+  [[ -n "${REMOTE}" ]] && log "The relay runs on ${REMOTE}. Back to this Mac: bash scripts/install-macos.sh --local"
   log "Done. Restart Codex, Claude Code and Claude Desktop so they load whatsapp-relay."
 }
 

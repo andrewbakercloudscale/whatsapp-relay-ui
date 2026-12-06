@@ -136,13 +136,52 @@ book club on my Work WhatsApp that I'm running late"). The tools:
 |---|---|
 | `whatsapp_list_accounts` | Linked accounts and their status. |
 | `whatsapp_list_chats`, `whatsapp_read_messages` | Recent chats and messages from the cache. |
-| `whatsapp_send_message` | Send a text (queued to the service, sent within a second). |
+| `whatsapp_send_message` | Send a text to a chat, or to any number in international format (`phone: "+27 82 123 4567"`, a new chat; checked to be on WhatsApp first). Add `sendAt` or `delayMinutes` to send later. |
+| `whatsapp_list_scheduled`, `whatsapp_cancel_scheduled` | Messages waiting to go out, and cancelling one. |
 | `whatsapp_auth_status`, `whatsapp_start_auth` | Status, or a QR code in the chat to link. |
 | `whatsapp_add_account` | Link another number; returns its QR code. |
 
 Every tool takes an optional `account` (name, id or phone number); without it they use
 the main account. The phone control tools (`whatsapp_*controller*`, driving a Codex
 session from WhatsApp) work in Codex only, and on the main account only.
+
+Nothing here drives the WhatsApp app or the screen: sending, new chats and scheduled
+messages all go through the service, so they work while the Mac is locked. Scheduled
+messages wait in the service's outbox and go out on time; if the account is offline then,
+they go when it reconnects.
+
+## Optional: run it on a Raspberry Pi
+
+A locked Mac is fine, but a sleeping or closed one is not: the service sleeps with it. To
+keep WhatsApp (and scheduled messages) going regardless, run the service on a Raspberry Pi
+or any always on Linux box with systemd, and keep using everything from the Mac:
+
+```
+bash ~/.local/share/whatsapp-relay-ui/scripts/install-macos.sh --pi pi
+```
+
+`pi` is any host you can `ssh` to without a password (an entry in `~/.ssh/config` is
+fine, including a Cloudflare tunnel). The script:
+
+1. installs Node.js 22 if needed, the code in `~/.local/share/whatsapp-relay-ui` and a
+   systemd user service `whatsapp-relay` on the Pi (with linger, so it runs with nobody
+   logged in and after a reboot), in this Mac's time zone;
+2. stops the service on this Mac and copies its WhatsApp session to the Pi, so there is
+   no new QR scan (`--fresh` links the Pi with a new code instead);
+3. keeps an ssh tunnel (LaunchAgent `com.andrewbaker.whatsapp-relay.tunnel`) from this
+   Mac's 127.0.0.1:47321 to the Pi's, so the menu bar app works as before (the header
+   says *on pi*; restart and log act on the Pi);
+4. registers the MCP server with Codex, Claude Code and Claude Desktop as
+   `ssh pi .local/bin/whatsapp-relay mcp`, so it runs on the Pi next to the service.
+
+Updates (About → Update now, or the install line) keep Pi mode and update the Pi too.
+On the Pi, `whatsapp-relay status | link | add <name> | logs | restart` manage it
+without the Mac (`link` prints the QR code in the terminal). To bring the service back
+to the Mac, with the Pi's session: `install-macos.sh --local`. On a Pi on its own:
+
+```
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/install-pi.sh | bash
+```
 
 ### About and updates
 
@@ -193,6 +232,9 @@ cached plugin's `.mcp.json` at the checkout, and adds `whatsapp-relay` to `~/.cl
 - LaunchAgent: `~/Library/LaunchAgents/com.andrewbaker.whatsapp-relay.host.plist`
 - Logs: `~/Library/Application Support/WhatsAppRelayUI/relay-host.log`
 - CLI: `npm run whatsapp:status`
+- Pi mode: `relay-remote` in the data folder names the Pi; the tunnel log is
+  `tunnel.log` there. On the Pi: data in `~/.local/share/whatsapp-relay-data`, service
+  `~/.config/systemd/user/whatsapp-relay.service`, command `~/.local/bin/whatsapp-relay`
 
 ## Limits
 

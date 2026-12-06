@@ -91,3 +91,34 @@ test("drainControllerCommands quarantines non-retryable failures", async () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test("scheduled commands wait for their time and can be cancelled", async () => {
+  const { cancelCommand, drainControllerCommands, enqueueControllerCommand, listScheduledCommands } =
+    await import("./controller-outbox.mjs");
+  const os = await import("node:os");
+  const fsp = await import("node:fs/promises");
+  const pathMod = await import("node:path");
+  const dir = await fsp.mkdtemp(pathMod.join(os.tmpdir(), "outbox-sched-"));
+  const failedDir = pathMod.join(dir, "failed");
+  await fsp.mkdir(failedDir);
+
+  const later = await enqueueControllerCommand(
+    { type: "send_message", payload: { chatId: "a@s.whatsapp.net", text: "later" } },
+    { outboxDir: dir, notBefore: Date.now() + 60_000 }
+  );
+  await enqueueControllerCommand(
+    { type: "send_message", payload: { chatId: "a@s.whatsapp.net", text: "now" } },
+    { outboxDir: dir }
+  );
+
+  const sent = [];
+  await drainControllerCommands(async (command) => sent.push(command.payload.text), { outboxDir: dir, failedDir });
+  assert.deepEqual(sent, ["now"]);
+
+  const scheduled = await listScheduledCommands({ outboxDir: dir });
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].id, later.id);
+  assert.equal(await cancelCommand(later.id, { outboxDir: dir }), true);
+  assert.equal((await listScheduledCommands({ outboxDir: dir })).length, 0);
+  assert.equal(await cancelCommand("../etc/passwd", { outboxDir: dir }), false);
+});

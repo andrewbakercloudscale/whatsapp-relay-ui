@@ -385,7 +385,22 @@ final class RelayModel: ObservableObject {
     }
 
     func openLog() {
-        NSWorkspace.shared.open(RelayConfig.logFile)
+        guard RelayConfig.remote != nil else {
+            NSWorkspace.shared.open(RelayConfig.logFile)
+            return
+        }
+        // The log lives on the Pi: fetch its tail and open that.
+        actionMessage = "Fetching the log from \(RelayConfig.whereLabel)…"
+        Task {
+            let (code, output) = await Task.detached { ServiceControl.remote("log 500") }.value
+            let file = RelayConfig.dataDir.appendingPathComponent("relay-host.pi.log")
+            if code == 0, (try? output.write(to: file, atomically: true, encoding: .utf8)) != nil {
+                actionMessage = nil
+                NSWorkspace.shared.open(file)
+            } else {
+                actionMessage = "Could not fetch the log: \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
+            }
+        }
     }
 
     // MARK: Launch at login

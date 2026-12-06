@@ -613,6 +613,17 @@ async function handle(req, url) {
     return snapshot();
   }
 
+  if (parts.length === 4 && method === "POST" && action === "lookup") {
+    // Is this number on WhatsApp, and under which id? Lets callers start a new chat.
+    const { phone } = await readJsonBody(req);
+    const digits = String(phone ?? "").replace(/\D/g, "");
+    if (digits.length < 8 || digits.length > 15) throw httpError(400, "phone must be 8 to 15 digits");
+    if (account.runtime.summary().status !== "connected") throw httpError(409, `${account.label} is not connected`);
+    const socket = await account.runtime.ensureConnected(10_000);
+    const [result] = (await socket.onWhatsApp(digits)) ?? [];
+    return { phone: digits, exists: Boolean(result?.exists), jid: result?.exists ? result.jid : null };
+  }
+
   if (parts.length === 4 && method === "POST") {
     if (action === "connect") await account.connect({ link: true });
     else if (action === "reconnect") await account.reconnect();
@@ -695,7 +706,7 @@ if (await claimOwnership()) {
         .connect({ link: false })
         .catch((error) => recordEvent("connect_failed", error.message, account));
     } else if (account.main) {
-      recordEvent("not_linked", "open the menu bar app and choose Connect to scan a QR code", account);
+      recordEvent("not_linked", "open the menu bar app and choose Connect, or run: whatsapp-relay link", account);
     }
   }
 }
