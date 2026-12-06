@@ -46,6 +46,7 @@ final class Updates: ObservableObject {
 
     var checkedText: String {
         guard let lastCheck else { return "not checked yet" }
+        if Date().timeIntervalSince(lastCheck) < 60 { return "checked just now" }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
         return "checked " + formatter.localizedString(for: lastCheck, relativeTo: Date())
