@@ -25,6 +25,36 @@ enum RelayConfig {
     static var tunnelLabel: String { string("WARelayTunnelLabel", fallback: "com.andrewbaker.whatsapp-relay.tunnel") }
     /// Where the service runs, for labels: "this Mac" or the ssh host.
     static var whereLabel: String { remote ?? "this Mac" }
+
+    /// Where the relay service runs, shown on every account card.
+    enum Kind { case local, server(String), cloudflare }
+    /// `WARelayKind` = cloudflare marks a Cloudflare-hosted relay; otherwise an ssh host means a server (Pi).
+    static var kind: Kind {
+        if string("WARelayKind", fallback: "") == "cloudflare" { return .cloudflare }
+        if let remote { return .server(remote) }
+        return .local
+    }
+    static var kindLabel: String {
+        switch kind {
+        case .local: return "Local relay"
+        case .server(let host): return "Server relay · \(host)"
+        case .cloudflare: return "Cloudflare relay"
+        }
+    }
+    static var kindSymbol: String {
+        switch kind {
+        case .local: return "laptopcomputer"
+        case .server: return "server.rack"
+        case .cloudflare: return "cloud.fill"
+        }
+    }
+    static var kindHelp: String {
+        switch kind {
+        case .local: return "The relay runs on this Mac (launchd). It stops when the Mac sleeps."
+        case .server(let host): return "The relay runs on \(host) and keeps going when this Mac sleeps; reached through an ssh tunnel."
+        case .cloudflare: return "The relay runs on Cloudflare and keeps going when this Mac sleeps."
+        }
+    }
 }
 
 struct HostEvent: Decodable, Hashable {

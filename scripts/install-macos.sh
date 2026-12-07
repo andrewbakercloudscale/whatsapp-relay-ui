@@ -59,6 +59,7 @@ REMOTE=""
 readonly STAMP="$(date +%Y%m%d-%H%M%S)"
 
 log() { printf '==> %s\n' "$*"; }
+warn() { printf 'WARNING: %s\n' "$*" >&2; }
 remote_cmd() { printf '.local/bin/whatsapp-relay %s' "$*"; }
 # stdin stays out of ssh: under `curl ... | bash` it is the script itself.
 pi_ssh() { PATH="${SSH_PATH}" ssh -o BatchMode=yes -o ConnectTimeout=30 "${REMOTE}" "$@" </dev/null; }
@@ -485,6 +486,10 @@ wait_for_host() {
     sleep 1
   done
   if [[ -n "${REMOTE}" ]]; then
+    if grep -q "Operation not permitted" "${DATA_DIR}/tunnel.log" 2>/dev/null; then
+      warn "The tunnel runs as a background job, and macOS blocks those from Desktop, Documents and Downloads."
+      warn "Your ssh config for ${REMOTE} reads a file there (see tunnel.log); move it elsewhere, e.g. ~/.ssh or ~/.cloudflared."
+    fi
     die "The Pi's relay did not answer through the tunnel; see ${DATA_DIR}/tunnel.log and: ssh ${REMOTE} $(remote_cmd logs)"
   fi
   die "Relay host did not answer on port ${PORT}; see ${DATA_DIR}/relay-host.log"
