@@ -17,8 +17,8 @@ Fork of [abuiles/codex-whatsapp-relay](https://github.com/abuiles/codex-whatsapp
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/get.sh | bash
 ```
 
-Then **restart Codex / Claude Code / Claude Desktop**. To update: **About → Update now**, or
-run the same line again.
+Then **quit and reopen** the ChatGPT app (Codex), Claude Code and Claude Desktop. To update:
+**About → Update now**, or run the same line again.
 
 - Needs macOS 14+, git, Node.js 20+ (`brew install node@20`) and the Xcode command line
   tools (`xcode-select --install`).
@@ -40,13 +40,18 @@ run the same line again.
 
 From a clone: `npm ci && bash scripts/install-macos.sh`.
 
-To remove:
+To remove (service, the Pi service in Pi mode, the app, the checkout, and the
+`whatsapp-relay` entries in Codex, Claude Code and Claude Desktop; each config file is backed
+up first as `*.bak-<time>`):
 
 ```bash
-launchctl bootout gui/$(id -u)/com.andrewbaker.whatsapp-relay.host
-rm ~/Library/LaunchAgents/com.andrewbaker.whatsapp-relay.host.plist
-rm -rf ~/Applications/WhatsApp\ Relay\ UI.app ~/.local/share/whatsapp-relay-ui
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/uninstall.sh | bash
 ```
+
+The WhatsApp session and message cache are kept, so reinstalling needs no QR scan. Add
+`-s -- --purge` to also unlink WhatsApp (it leaves the phone's Linked Devices) and delete
+that data; it asks first (`--yes` skips the question). Then quit and reopen the ChatGPT
+app, Claude Code and Claude Desktop.
 
 ## Screens
 
@@ -129,7 +134,11 @@ again. Rename an account later with **✎** on its card.
 ## Using it from Codex and Claude
 
 The same `whatsapp-relay` MCP server is registered with Codex, Claude Code and Claude
-Desktop. Ask in plain language ("what did Jordan say on WhatsApp today?", "reply to the
+Desktop. Codex here includes the Codex inside the **ChatGPT app**, and so assistants that run
+there (such as Dot): they get the WhatsApp tools from the same plugin, with nothing extra to
+set up. Each app loads the tools when it starts, so after an install, update or move to the
+Pi, **quit and reopen** it (⌘Q); until then it keeps using the old copy (for example, it
+can't start new chats). Ask in plain language ("what did Jordan say on WhatsApp today?", "reply to the
 book club on my Work WhatsApp that I'm running late"). The tools:
 
 | Tool | What it does |

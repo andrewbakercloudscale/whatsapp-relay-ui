@@ -540,7 +540,7 @@ main() {
   (( do_claude )) && register_claude "${node}"
 
   [[ -n "${REMOTE}" ]] && log "The relay runs on ${REMOTE}. Back to this Mac: bash scripts/install-macos.sh --local"
-  log "Done. Restart Codex, Claude Code and Claude Desktop so they load whatsapp-relay."
+  log "Done. Quit and reopen the ChatGPT app (Codex, and assistants like Dot that run in it), Claude Code and Claude Desktop so they load whatsapp-relay."
 }
 
 main "$@"
