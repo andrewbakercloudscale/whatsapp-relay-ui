@@ -11,6 +11,8 @@ test("prettyNameFromOsRelease reads PRETTY_NAME", () => {
 test("listAddresses drops loopback and link-local, IPv4 first", () => {
   const out = listAddresses({
     lo: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+    "br-5464a3588862": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
+    docker0: [{ address: "172.17.0.1", family: "IPv4", internal: false }],
     eth0: [
       { address: "fe80::1", family: "IPv6", internal: false },
       { address: "2001:db8::5", family: "IPv6", internal: false },

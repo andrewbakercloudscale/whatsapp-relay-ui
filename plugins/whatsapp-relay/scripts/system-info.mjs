@@ -28,10 +28,14 @@ export function prettyNameFromOsRelease(text) {
   return line ? line.slice("PRETTY_NAME=".length).replace(/^["']|["']$/g, "") : "";
 }
 
-/** Non-internal addresses, IPv4 first. */
+// Container and VM bridges (Docker, libvirt) say nothing about how to reach the machine.
+const VIRTUAL_INTERFACE = /^(br-|docker|veth|virbr|cni|flannel)/;
+
+/** Non-internal addresses of real interfaces, IPv4 first. */
 export function listAddresses(interfaces = os.networkInterfaces()) {
   const out = [];
   for (const [name, entries] of Object.entries(interfaces)) {
+    if (VIRTUAL_INTERFACE.test(name)) continue;
     for (const entry of entries ?? []) {
       if (entry.internal) continue;
       if (entry.family === "IPv6" && entry.address.toLowerCase().startsWith("fe80")) continue;
