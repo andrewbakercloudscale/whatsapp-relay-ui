@@ -159,7 +159,7 @@ struct AccountCard: View {
                 Text(RelayModel.headline(account)).font(.body.weight(.semibold)).foregroundStyle(health.color)
             }
 
-            HStack(spacing: 6) {
+            FlowLayout(spacing: 6) {
                 RelayKindButton()
                 if let since = RelayModel.relativeTime(account.connectedAt), account.status == "connected" {
                     Pill(text: "Up \(since.replacingOccurrences(of: " ago", with: ""))", symbol: "clock", color: Theme.green)
