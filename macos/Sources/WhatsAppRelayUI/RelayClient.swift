@@ -57,6 +57,30 @@ enum RelayConfig {
     }
 }
 
+/// GET /v1/system: the machine the relay host runs on.
+struct SystemInfo: Decodable {
+    struct CPU: Decodable { let count: Int; let model: String? }
+    struct Memory: Decodable { let totalBytes: Double; let freeBytes: Double }
+    struct Disk: Decodable { let freeBytes: Double; let totalBytes: Double }
+    struct Address: Decodable, Hashable { let interface: String; let family: String; let address: String }
+    struct Relay: Decodable { let pid: Int; let uptimeSeconds: Double; let user: String?; let dataDir: String?; let version: String?; let commit: String? }
+    let hostname: String
+    let os: String
+    let kernel: String
+    let arch: String
+    let model: String?
+    let cpu: CPU
+    let memory: Memory
+    let loadAverage: [Double]
+    let uptimeSeconds: Double
+    let temperatureC: Double?
+    let disk: Disk?
+    let addresses: [Address]
+    let timezone: String?
+    let node: String
+    let relay: Relay
+}
+
 struct HostEvent: Decodable, Hashable {
     let at: String
     let kind: String
@@ -162,12 +186,13 @@ struct RelayClient {
         try await call("PATCH", "/v1/accounts/\(escape(id))", body: ["label": label])
     }
     func removeAccount(_ id: String) async throws -> HostStatus { try await call("DELETE", "/v1/accounts/\(escape(id))") }
+    func system() async throws -> SystemInfo { try await call("GET", "/v1/system") }
 
     private func escape(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
     }
 
-    private func call(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> HostStatus {
+    private func call<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> T {
         guard let token = try? String(contentsOf: RelayConfig.tokenFile, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty
         else { throw RelayError.serviceDown("no token file yet") }
@@ -193,7 +218,7 @@ struct RelayClient {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw RelayError.http(code, message ?? "unexpected response")
         }
-        return try JSONDecoder().decode(HostStatus.self, from: data)
+        return try JSONDecoder().decode(T.self, from: data)
     }
 }
 

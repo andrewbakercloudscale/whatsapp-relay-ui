@@ -35,6 +35,7 @@ import {
   hostTokenFile
 } from "./paths.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
+import { systemInfo } from "./system-info.mjs";
 import {
   extractMessageText,
   extractMessageType,
@@ -571,6 +572,10 @@ async function handle(req, url) {
 
   if (method === "GET" && url.pathname === "/v1/status") {
     return snapshot();
+  }
+
+  if (method === "GET" && url.pathname === "/v1/system") {
+    return systemInfo({ dataDir });
   }
 
   // Legacy single-account routes (/v1/connect etc.) act on the main account.
