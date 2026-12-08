@@ -25,7 +25,8 @@ import {
 } from "./accounts.mjs";
 import {
   claimGlobalControllerOwner,
-  releaseGlobalControllerOwner
+  releaseGlobalControllerOwner,
+  takeOverGlobalControllerOwner
 } from "./controller-owner.mjs";
 import { drainControllerCommands } from "./controller-outbox.mjs";
 import { applySignature, loadAssistantSettings, saveAssistantSettings } from "./assistant-settings.mjs";
@@ -622,6 +623,17 @@ async function handle(req, url) {
       return settings;
     }
     throw httpError(405, "method not allowed");
+  }
+
+  // Blocked by another relay process: stop it (or clear its leftover claim) and connect.
+  if (method === "POST" && url.pathname === "/v1/takeover") {
+    if (!host.ownsController) {
+      const outcome = await takeOverGlobalControllerOwner();
+      recordEvent("takeover", outcome === "stale" ? "cleared a leftover lock" : `${outcome} the other relay process`);
+      await watchdog();
+    }
+    noteStatusChange();
+    return snapshot();
   }
 
   // Legacy single-account routes (/v1/connect etc.) act on the main account.

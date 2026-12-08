@@ -96,8 +96,14 @@ struct NoticeView: View {
                         .buttonStyle(FilledButton(color: Theme.brand))
                 }
                 if let blocked = model.status?.blockedBy {
-                    Label("The WhatsApp session is held by \(blocked).", systemImage: "lock.fill")
-                        .font(.callout).foregroundStyle(Theme.red)
+                    Label("The WhatsApp session is held by \(blocked), so this relay can't connect.", systemImage: "lock.fill")
+                        .font(.callout).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
+                    Button { Task { await model.takeOver() } } label: {
+                        Label("Stop it and connect", systemImage: "bolt.horizontal.circle.fill")
+                    }
+                    .buttonStyle(FilledButton(color: Theme.red))
+                    .disabled(model.busy)
+                    .help("Stops the other relay process (or clears the lock it left behind after a crash or reboot), then connects WhatsApp here.")
                 }
                 if let message = model.actionMessage {
                     HStack(spacing: 6) {

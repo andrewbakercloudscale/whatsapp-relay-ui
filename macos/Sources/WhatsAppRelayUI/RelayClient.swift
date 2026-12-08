@@ -186,6 +186,7 @@ struct RelayClient {
         try await call("PATCH", "/v1/accounts/\(escape(id))", body: ["label": label])
     }
     func removeAccount(_ id: String) async throws -> HostStatus { try await call("DELETE", "/v1/accounts/\(escape(id))") }
+    func takeOver() async throws -> HostStatus { try await call("POST", "/v1/takeover") }
     func system() async throws -> SystemInfo { try await call("GET", "/v1/system") }
     func assistant() async throws -> AssistantSettings { try await call("GET", "/v1/assistant") }
     func saveAssistant(_ change: [String: Any]) async throws -> AssistantSettings {

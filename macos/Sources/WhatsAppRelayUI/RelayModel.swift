@@ -187,6 +187,7 @@ final class RelayModel: ObservableObject {
         case "send_refused": return ("Send refused: \(detail)", "hand.raised.fill", Theme.red)
         case "assistant_settings": return ("Assistant reply settings changed", "sparkles", Theme.purple)
         case "blocked": return ("Blocked: \(detail)", "lock.fill", Theme.red)
+        case "takeover": return ("Unblocked: \(detail)", "lock.open.fill", Theme.green)
         case "sent": return ("Sent a message for Codex/Claude", "paperplane.fill", Theme.teal)
         case "account_added": return ("Account added", "plus.circle.fill", Theme.blue)
         case "account_removed": return ("Account removed: \(detail.split(separator: ";").first.map(String.init) ?? "")", "minus.circle.fill", Theme.slate)
@@ -316,6 +317,21 @@ final class RelayModel: ObservableObject {
     func connect(_ id: String) async {
         linkingAccountId = id
         await perform("Requesting QR code…") { try await self.client.connect(id) }
+    }
+
+    /// Blocked: stop the other relay process holding WhatsApp (or clear its leftover lock).
+    func takeOver() async {
+        await perform("Stopping the other relay process…") {
+            do {
+                return try await self.client.takeOver()
+            } catch {
+                if error.localizedDescription.contains("not_found") {
+                    throw NSError(domain: "relay", code: 404, userInfo: [NSLocalizedDescriptionKey:
+                        "the service is too old to do this. Update it: About → Update now"])
+                }
+                throw error
+            }
+        }
     }
 
     func reconnect(_ id: String) async {

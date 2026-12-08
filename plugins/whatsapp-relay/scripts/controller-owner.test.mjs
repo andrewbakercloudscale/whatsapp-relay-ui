@@ -114,3 +114,43 @@ test("isOwnerAlive: a live pid that is not a node process is stale", async () =>
   assert.equal(isOwnerAlive({ pid }, { ...opts, command: () => null }), true);
   assert.equal(isOwnerAlive({ pid: 999_999 }, { ...opts, command: () => "node" }), false);
 });
+
+test("takeOverGlobalControllerOwner stops a live holder, then frees the claim", async () => {
+  const { takeOverGlobalControllerOwner } = await import("./controller-owner.mjs");
+  await withTempOwnerFile(async (ownerFile) => {
+    await fs.writeFile(ownerFile, JSON.stringify({ pid: 4242, startedAt: new Date().toISOString() }));
+    let running = true;
+    const signals = [];
+    const outcome = await takeOverGlobalControllerOwner(
+      { pid: 1, graceMs: 1000, alive: () => running, kill: (p, s) => { signals.push([p, s]); running = false; } },
+      ownerFile
+    );
+    assert.equal(outcome, "stopped");
+    assert.deepEqual(signals, [[4242, "SIGTERM"]]);
+    const claim = await claimGlobalControllerOwner({ pid: process.pid }, ownerFile);
+    assert.equal(claim.acquired, true);
+  });
+});
+
+test("takeOverGlobalControllerOwner kills a holder that ignores SIGTERM, and only deletes stale claims", async () => {
+  const { takeOverGlobalControllerOwner } = await import("./controller-owner.mjs");
+  await withTempOwnerFile(async (ownerFile) => {
+    await fs.writeFile(ownerFile, JSON.stringify({ pid: 4242 }));
+    const signals = [];
+    let running = true;
+    const outcome = await takeOverGlobalControllerOwner(
+      { pid: 1, graceMs: 300, alive: () => running, kill: (p, s) => { signals.push(s); if (s === "SIGKILL") running = false; } },
+      ownerFile
+    );
+    assert.equal(outcome, "killed");
+    assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+
+    await fs.writeFile(ownerFile, JSON.stringify({ pid: 4242 }));
+    const stale = await takeOverGlobalControllerOwner(
+      { pid: 1, alive: () => false, kill: () => assert.fail("must not signal a stale pid") },
+      ownerFile
+    );
+    assert.equal(stale, "stale");
+    await assert.rejects(fs.access(ownerFile));
+  });
+});

@@ -168,3 +168,39 @@ export async function releaseGlobalControllerOwner(
   await fs.rm(filePath, { force: true }).catch(() => {});
   return true;
 }
+
+/**
+ * Free the WhatsApp session for `pid`: a leftover claim is deleted, and a live relay
+ * process holding it is stopped (SIGTERM, then SIGKILL after `graceMs`). Only a node
+ * process is ever signalled; anything else means the claim was stale.
+ * Returns what was done: "none" | "stale" | "stopped" | "killed".
+ */
+export async function takeOverGlobalControllerOwner(
+  { pid = process.pid, graceMs = 5000, alive = isOwnerAlive, kill = process.kill.bind(process) } = {},
+  filePath = globalControllerOwnerFile
+) {
+  const owner = await readControllerOwner(filePath);
+  if (!owner?.pid || owner.pid === pid) {
+    return "none";
+  }
+  let outcome = "stale";
+  if (alive(owner)) {
+    outcome = "stopped";
+    try { kill(owner.pid, "SIGTERM"); } catch {}
+    const deadline = Date.now() + graceMs;
+    while (alive(owner) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (alive(owner)) {
+      outcome = "killed";
+      try { kill(owner.pid, "SIGKILL"); } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  // Only delete the claim we looked at; the stopped process may have released it already.
+  const current = await readControllerOwner(filePath);
+  if (current?.pid === owner.pid) {
+    await fs.rm(filePath, { force: true }).catch(() => {});
+  }
+  return outcome;
+}

@@ -53,7 +53,7 @@ enum DemoData {
         let accounts: [[String: Any]]
         switch scene {
         case "setup": accounts = [setup]
-        case "single", "down": accounts = [main]
+        case "single", "down", "blocked": accounts = [main]
         case "qr": accounts = [main, work, linking]
         case "added":
             var shop = linking
@@ -82,6 +82,10 @@ enum DemoData {
             : scene == "single" || scene == "down" ? events.filter { ($0["account"] as? String) != "work" } : events
         top["overallHealth"] = scene == "down" ? "broken" : (scene == "qr" || scene == "setup" ? "working" : "healthy")
         top["hostStartedAt"] = iso(3 * 3600 + 130)
+        if scene == "blocked" {
+            top["blockedBy"] = "pid 1153 from /home/pi/.local/share/whatsapp-relay-ui"
+            top["overallHealth"] = "broken"
+        }
 
         guard let data = try? JSONSerialization.data(withJSONObject: top) else { return nil }
         return try? JSONDecoder().decode(HostStatus.self, from: data)
