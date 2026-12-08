@@ -251,13 +251,28 @@ enum ServiceControl {
         return run(["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", host, ".local/bin/whatsapp-relay \(command)"], tool: "/usr/bin/ssh")
     }
 
+    /// Turn cloudflared/ssh noise into a sentence. "connection reset by peer" on :443 plus
+    /// "Connection closed by UNKNOWN port 65535" means this Mac never reached Cloudflare's edge
+    /// (a flaky hotspot or captive portal): the Pi was not asked anything, so it is not down.
+    static func explainSSHFailure(_ output: String) -> String {
+        let raw = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = raw.lowercased()
+        if lower.contains("connection reset by peer") || lower.contains("port 65535") || lower.contains("i/o timeout")
+            || lower.contains("no such host") || lower.contains("network is unreachable") {
+            return "this Mac's network dropped the connection to Cloudflare before it reached the Pi. "
+                + "Check the Wi-Fi or hotspot; the tunnel reconnects on its own once traffic flows."
+        }
+        if lower.contains("permission denied") { return "the Pi refused the ssh key (\(raw))" }
+        return raw
+    }
+
     /// Restart the host, loading the agent first if it was booted out.
     static func restart() -> String? {
         if let host = RelayConfig.remote {
             let (code, output) = remote("restart")
             // Reconnect the tunnel too: a stale one is the usual reason for "can't reach".
             run(["kickstart", "-k", "gui/\(getuid())/\(RelayConfig.tunnelLabel)"])
-            return code == 0 ? nil : "Restart on \(host) failed: \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
+            return code == 0 ? nil : "Restart on \(host) failed: \(explainSSHFailure(output))"
         }
         let (code, output) = run(["kickstart", "-k", target])
         if code == 0 { return nil }
