@@ -27,6 +27,11 @@ export function createApp({ publicUrl, provider = new RemoteAuthProvider(), crea
   const app = express();
   app.set("trust proxy", 1); // behind Cloudflare: rate limits key on the real client address
   app.disable("x-powered-by");
+  // The approval page must never be framed (clickjacking) or cached.
+  app.use((_req, res, next) => {
+    res.set({ "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    next();
+  });
 
   app.get("/", (_req, res) => res.type("text").send(`WhatsApp Relay MCP. Add ${mcpUrl.href} to your assistant as a connector.\n`));
   app.get("/health", (_req, res) => res.json({ ok: true }));
