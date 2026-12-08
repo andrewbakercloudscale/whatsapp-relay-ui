@@ -359,14 +359,14 @@ struct EventsCard: View {
     var body: some View {
         Card(title: "Recent events", symbol: "list.bullet.rectangle.fill", tint: Theme.orange) {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach((model.status?.events ?? []).suffix(limit).reversed(), id: \.self) { event in
+                ForEach(model.allEvents.suffix(limit).reversed(), id: \.self) { event in
                     let info = RelayModel.describeEvent(event)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: info.symbol).font(.caption.weight(.bold)).foregroundStyle(info.color).frame(width: 14)
                         if model.isMultiAccount, let name = model.label(forAccountId: event.account) {
                             Text(name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                         }
-                        Text(info.text).font(.callout).lineLimit(1)
+                        Text(info.text).font(.callout).lineLimit(1).help(info.text)
                         Spacer(minLength: 6)
                         Text(RelayModel.relativeTime(event.at) ?? "").font(.caption).foregroundStyle(.secondary).fixedSize()
                     }
@@ -426,7 +426,7 @@ struct MenuContent: View {
                     AddAccountButton(action: addAccount)
                 }
             }
-            if !(model.status?.events ?? []).isEmpty {
+            if !model.allEvents.isEmpty {
                 EventsCard(model: model, limit: model.isMultiAccount ? 3 : 4)
             }
             FooterView(model: model, showWindow: openWindow)
@@ -461,7 +461,7 @@ struct MainWindowView: View {
                         AddAccountButton(action: addAccount)
                     }
                 }
-                if !(model.status?.events ?? []).isEmpty {
+                if !model.allEvents.isEmpty {
                     EventsCard(model: model, limit: 10)
                 }
                 FooterView(model: model)

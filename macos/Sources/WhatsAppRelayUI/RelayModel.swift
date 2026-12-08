@@ -28,7 +28,12 @@ final class RelayModel: ObservableObject {
     /// or WhatsApp itself is out of reach without anything being wrong with the relay.
     @Published private(set) var offline = false
     private var lastProbe: Date?
+    /// What a button is doing right now. Results do not stay here: a failure goes to the
+    /// events list (the audit trail) and the line clears, so it never sits beside "Connected".
     @Published var actionMessage: String?
+    /// Events this app saw itself (a restart that failed while the service was unreachable),
+    /// shown with the service's own events.
+    @Published private(set) var localEvents: [HostEvent] = []
     @Published var busy = false
 
     /// Account someone asked a QR for; the window stays on its QR until it links.
@@ -175,6 +180,7 @@ final class RelayModel: ObservableObject {
         case "link_expired": return ("QR expired", "clock.badge.xmark", Theme.amber)
         case "logged_out_by_phone": return ("Removed from the phone", "iphone.slash", Theme.red)
         case "reclaiming": return ("Taking the session back", "arrow.uturn.backward.circle.fill", Theme.amber)
+        case "action_failed": return (detail, "xmark.octagon.fill", Theme.red)
         case "blocked": return ("Blocked: \(detail)", "lock.fill", Theme.red)
         case "sent": return ("Sent a message for Codex/Claude", "paperplane.fill", Theme.teal)
         case "account_added": return ("Account added", "plus.circle.fill", Theme.blue)
@@ -205,7 +211,6 @@ final class RelayModel: ObservableObject {
         do {
             let latest = try await client.status()
             status = latest
-            if serviceError != nil, !busy { actionMessage = nil }  // a stale "restart failed" once it is back
             serviceError = nil
             if let id = linkingAccountId, account(id)?.status == "connected" || account(id) == nil {
                 linkingAccountId = nil
@@ -395,26 +400,46 @@ final class RelayModel: ObservableObject {
         await perform("Removing…") { try await self.client.removeAccount(id) }
     }
 
+    /// Service events and this app's own, oldest first.
+    var allEvents: [HostEvent] {
+        ((status?.events ?? []) + localEvents).sorted { $0.at < $1.at }
+    }
+
+    /// A button's outcome: failures into the events list, and the line clears.
+    private func finish(failure: String?) {
+        if let failure { logLocal("action_failed", failure) }
+        actionMessage = nil
+    }
+
+    private func logLocal(_ kind: String, _ detail: String) {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let text = detail.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        localEvents.append(HostEvent(at: formatter.string(from: Date()), kind: kind, detail: text, account: nil))
+        localEvents = Array(localEvents.suffix(20))
+    }
+
     func restartService() async {
         busy = true
         actionMessage = "Restarting service…"
         let error = await Task.detached { ServiceControl.restart() }.value
-        actionMessage = error ?? "Service restarted"
         try? await Task.sleep(for: .seconds(2))
         await refresh()
+        finish(failure: error)
         busy = false
     }
 
     private func perform(_ message: String, _ action: @escaping () async throws -> HostStatus) async {
         busy = true
         actionMessage = message
+        var failure: String?
         do {
             status = try await action()
             serviceError = nil
-            actionMessage = nil
         } catch {
-            actionMessage = error.localizedDescription
+            failure = "\(message.replacingOccurrences(of: "…", with: "")) failed: \(error.localizedDescription)"
         }
+        finish(failure: failure)
         busy = false
     }
 
@@ -432,7 +457,7 @@ final class RelayModel: ObservableObject {
                 actionMessage = nil
                 NSWorkspace.shared.open(file)
             } else {
-                actionMessage = "Could not fetch the log: \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
+                finish(failure: "Fetching the log failed: \(output)")
             }
         }
     }
@@ -445,7 +470,7 @@ final class RelayModel: ObservableObject {
             do {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
-                actionMessage = "Launch at login: \(error.localizedDescription)"
+                logLocal("action_failed", "Launch at login failed: \(error.localizedDescription)")
             }
             objectWillChange.send()
         }
