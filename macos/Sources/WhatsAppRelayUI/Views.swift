@@ -424,6 +424,17 @@ struct MenuContent: View {
                 }
                 if model.accounts.first(where: { $0.main })?.hasCreds == true {
                     AddAccountButton(action: addAccount)
+                    Button(action: openWindow) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles").foregroundStyle(Theme.purple)
+                            Text(model.assistantSummary ?? "Assistant replies").font(.callout).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("Set up").font(.callout.weight(.semibold)).foregroundStyle(Theme.purple)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Which number Dot, Codex and Claude reply from, and their signature")
+                    .task { if model.assistant == nil { await model.loadAssistant() } }
                 }
             }
             if !model.allEvents.isEmpty {
@@ -459,6 +470,7 @@ struct MainWindowView: View {
                     }
                     if model.accounts.first(where: { $0.main })?.hasCreds == true {
                         AddAccountButton(action: addAccount)
+                        AssistantCard(model: model)
                     }
                 }
                 if !model.allEvents.isEmpty {

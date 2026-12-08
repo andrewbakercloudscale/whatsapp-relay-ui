@@ -159,6 +159,26 @@ messages all go through the service, so they work while the Mac is locked. Sched
 messages wait in the service's outbox and go out on time; if the account is offline then,
 they go when it reconnects.
 
+## Assistant replies: which number, and a signature
+
+In the window (menu → **Set up** next to the ✨ line), **Assistant replies** sets what Dot,
+Codex and Claude do when they send for you. The relay service enforces it, so no client
+can get around it, and messages you type on your phone are never changed.
+
+- **Reply from**: *the number the message came in on* (default), or *always* one number.
+  Example: people write to your personal number, the assistant answers from a second
+  number. A reply from another number reaches them as a message from that number (a new
+  chat if they have never had one with it).
+- **Assistant may send from it**, per number: switch your personal number off and the
+  assistant can still read it but never sends from it.
+- **Signature**, per number: e.g. `Andrew's AI Assistant` adds `— Andrew's AI Assistant`
+  on its own line to everything the assistant sends from that number.
+
+Link as many numbers as you like (each needs its own phone or WhatsApp Business app to
+scan the QR code); the assistant picks one per message within these rules, and
+`whatsapp_list_accounts` tells it what the rules are. Stored in `assistant.json` in the
+data folder.
+
 ## Optional: server mode (run it on a Linux server)
 
 A locked Mac is fine, but a sleeping or closed one is not: the service sleeps with it. To

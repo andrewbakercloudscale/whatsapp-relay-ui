@@ -28,6 +28,7 @@ import {
   releaseGlobalControllerOwner
 } from "./controller-owner.mjs";
 import { drainControllerCommands } from "./controller-outbox.mjs";
+import { applySignature, loadAssistantSettings, saveAssistantSettings } from "./assistant-settings.mjs";
 import {
   dataDir,
   ensureRuntimeDirs,
@@ -389,9 +390,19 @@ class Account {
               code: "ERR_CONTROLLER_COMMAND_INVALID"
             });
           }
+          // The assistant settings are enforced here, whoever queued the message.
+          const settings = await loadAssistantSettings([...host.accounts.keys()]);
+          const mine = settings.accounts[this.id];
+          if (mine && !mine.allowSend) {
+            recordEvent("send_refused", `${this.label} is not allowed to send for the assistant`, this);
+            throw Object.assign(new Error(`The assistant may not send from ${this.label}.`), {
+              code: "ERR_CONTROLLER_COMMAND_INVALID"
+            });
+          }
           const socket = await this.runtime.ensureConnected(10_000);
-          await socket.sendMessage(chatId, { text });
-          recordEvent("sent", chatId, this);
+          const target = await resolveTargetFor(this, socket, chatId);
+          await socket.sendMessage(target, { text: applySignature(text, mine?.signature) });
+          recordEvent("sent", target, this);
         },
         { outboxDir: this.paths.outboxDir, failedDir: this.paths.outboxFailedDir }
       );
@@ -403,6 +414,29 @@ class Account {
   async stop() {
     await this.runtime.stop().catch(() => {});
   }
+}
+
+/**
+ * A chat id seen on another number may be a WhatsApp LID (hidden number), which only
+ * means something to the account that saw it. Map it to the phone number id through
+ * whichever linked account knows it, so a reply from another number reaches them.
+ */
+async function resolveTargetFor(account, socket, chatId) {
+  if (!String(chatId).endsWith("@lid")) return chatId;
+  const lookup = async (sock) => {
+    try {
+      return (await sock?.signalRepository?.lidMapping?.getPNForLID(chatId)) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  if (await lookup(socket)) return chatId;  // this number knows them already
+  for (const other of host.accounts.values()) {
+    if (other === account || other.runtime.summary().status !== "connected") continue;
+    const pn = await lookup(other.runtime.socket);
+    if (pn) return `${String(pn).split("@")[0].split(":")[0]}@s.whatsapp.net`;
+  }
+  return chatId;
 }
 
 function mainAccount() {
@@ -576,6 +610,18 @@ async function handle(req, url) {
 
   if (method === "GET" && url.pathname === "/v1/system") {
     return systemInfo({ dataDir });
+  }
+
+  // How the assistant replies: which number, which numbers never, and the signature.
+  if (url.pathname === "/v1/assistant") {
+    const ids = [...host.accounts.keys()];
+    if (method === "GET") return loadAssistantSettings(ids);
+    if (method === "PUT") {
+      const settings = await saveAssistantSettings(await readJsonBody(req), ids);
+      recordEvent("assistant_settings", "assistant reply settings changed");
+      return settings;
+    }
+    throw httpError(405, "method not allowed");
   }
 
   // Legacy single-account routes (/v1/connect etc.) act on the main account.

@@ -22,6 +22,7 @@ import {
 } from "./controller-process.mjs";
 import { readRelayHost, relayHostRequest, renderQrText } from "./relay-host-client.mjs";
 import { listAccounts, phoneDigits, resolveAccount } from "./accounts.mjs";
+import { SAME_NUMBER, applySignature, chooseSendAccount, loadAssistantSettings } from "./assistant-settings.mjs";
 import { credsFile, storeFile } from "./paths.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
 import { WhatsAppStore } from "./store.mjs";
@@ -752,13 +753,50 @@ async function resolveSendTarget({ chatId, chatName, phone }, context) {
   return { chat, isNew: !known, verified };
 }
 
+/** The account a chat is on (main first), for "reply from the number it came in on". */
+async function findChatAccount({ chatId, chatName }, accounts) {
+  for (const account of accounts) {
+    let context;
+    try {
+      context = await accountContext(account.id);
+    } catch {
+      continue;
+    }
+    const match = context.store.resolveChat({ chatId, chatName }).match;
+    if (match) return { accountId: account.id, chat: match };
+  }
+  return null;
+}
+
+/** Which account sends, following the assistant settings, and the chat to send to. */
+async function routeSend({ chatId, chatName, phone, account }) {
+  const accounts = await listAccounts();
+  const labels = Object.fromEntries(accounts.map((entry) => [entry.id, entry.label]));
+  const settings = await loadAssistantSettings(accounts.map((entry) => entry.id));
+  const requested = account ? (await accountContext(account)).account.id : null;
+  const source = phone ? null : await findChatAccount({ chatId, chatName }, accounts);
+  const choice = chooseSendAccount(settings, { requested, chatAccount: source?.accountId ?? null, labels });
+  const context = await accountContext(choice.accountId);
+  let target;
+  if (source && source.accountId !== choice.accountId) {
+    // Replying from another number: send to the same person by their id; the relay maps
+    // a hidden-number (LID) id to their phone number through the account that knows it.
+    target = await resolveSendTarget({ chatId: source.chat.id }, context);
+    target.chat = { ...target.chat, displayName: source.chat.displayName ?? target.chat.displayName };
+  } else {
+    target = await resolveSendTarget({ chatId, chatName, phone }, context);
+  }
+  return { context, ...target, reason: choice.reason, signature: settings.accounts[choice.accountId]?.signature ?? "" };
+}
+
 server.tool(
   "whatsapp_send_message",
   [
     "Send a text message on WhatsApp.",
     "To an existing chat: chatId or chatName. To anyone else: phone in international format (e.g. +27 82 123 4567), which starts a new chat; no app or screen needed.",
     "To send later: sendAt (ISO 8601 with offset, e.g. 2026-05-01T19:30:00+02:00) or delayMinutes. Scheduled messages wait in the relay service and go out on time even if the computer that asked is asleep or locked.",
-    "See whatsapp_list_scheduled and whatsapp_cancel_scheduled."
+    "See whatsapp_list_scheduled and whatsapp_cancel_scheduled.",
+    "Which number sends follows the owner's assistant settings in WhatsApp Relay (see whatsapp_list_accounts): by default the number the chat is on, or always one set number; some numbers may be off limits, and a signature may be added. The result says which number sent."
   ].join(" "),
   {
     chatId: z.string().min(1).optional(),
@@ -772,11 +810,10 @@ server.tool(
   async ({ chatId, chatName, phone, text, sendAt, delayMinutes, account }) => {
     try {
       if (!chatId && !chatName && !phone) throw new Error("Give chatId, chatName or phone.");
-      const context = await accountContext(account);
-      const { chat, isNew, verified } = await resolveSendTarget({ chatId, chatName, phone }, context);
+      const { context, chat, isNew, verified, reason, signature } = await routeSend({ chatId, chatName, phone, account });
       const due = resolveSendTime({ sendAt, delayMinutes });
       const { bridgeState } = context;
-      const from = context.multi ? ` from ${context.account.label}` : "";
+      const from = (context.multi ? ` from ${context.account.label}` : "") + (reason ? ` (${reason})` : "");
       const fresh = isNew ? ` (new chat${verified ? ", number is on WhatsApp" : ", number not checked yet"})` : "";
 
       if (bridgeState.ownsLiveSession) {
@@ -811,7 +848,8 @@ server.tool(
         throw new Error("Scheduling needs the WhatsApp Relay service (menu bar app), which is not running.");
       }
       const socket = await runtime.ensureConnected();
-      await socket.sendMessage(chat.id, { text });
+      // Through the relay host the host adds the signature; here nothing else will.
+      await socket.sendMessage(chat.id, { text: applySignature(text, signature) });
       return textResult(`Sent message to ${chat.displayName} (${chat.id})${fresh}.`);
     } catch (error) {
       return textResult(error.message, { isError: true });
@@ -871,17 +909,28 @@ server.tool(
       const { relayHost } = await getBridgeState();
       const hostAccounts = relayHost?.accounts ?? [];
       const accounts = await listAccounts();
-      return textResult(
-        accounts
-          .map((account) => {
-            const live = hostAccounts.find((entry) => entry.id === account.id);
-            const user = live?.user ? ` +${phoneDigits(live.user)}` : "";
-            const name = live?.userName ? ` "${live.userName}"` : "";
-            const status = live?.status ?? (relayHost ? "unknown" : "relay host not running");
-            return `- ${account.label} (id: ${account.id}${account.main ? ", default" : ""}):${user}${name} ${status}`;
-          })
-          .join("\n")
+      const settings = await loadAssistantSettings(accounts.map((entry) => entry.id));
+      const lines = accounts.map((account) => {
+        const live = hostAccounts.find((entry) => entry.id === account.id);
+        const user = live?.user ? ` +${phoneDigits(live.user)}` : "";
+        const name = live?.userName ? ` "${live.userName}"` : "";
+        const status = live?.status ?? (relayHost ? "unknown" : "relay host not running");
+        const rules = settings.accounts[account.id];
+        const notes = [
+          rules?.allowSend === false ? "assistant may NOT send from it" : null,
+          rules?.signature ? `signature "${rules.signature}"` : null
+        ].filter(Boolean);
+        return `- ${account.label} (id: ${account.id}${account.main ? ", main" : ""}):${user}${name} ${status}${
+          notes.length ? `; ${notes.join("; ")}` : ""
+        }`;
+      });
+      const fixed = settings.replyFrom === SAME_NUMBER ? null : accounts.find((entry) => entry.id === settings.replyFrom);
+      lines.push(
+        fixed
+          ? `Assistant replies always go out from ${fixed.label}, whatever account is asked for.`
+          : "Assistant replies go out from the number the chat is on, unless account says otherwise."
       );
+      return textResult(lines.join("\n"));
     } catch (error) {
       return textResult(error.message, { isError: true });
     }

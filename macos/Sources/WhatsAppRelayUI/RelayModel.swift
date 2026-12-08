@@ -34,6 +34,9 @@ final class RelayModel: ObservableObject {
     /// Events this app saw itself (a restart that failed while the service was unreachable),
     /// shown with the service's own events.
     @Published private(set) var localEvents: [HostEvent] = []
+    /// Assistant reply settings (which number, which never, signature), and the last save error.
+    @Published private(set) var assistant: AssistantSettings?
+    @Published private(set) var assistantError: String?
     @Published var busy = false
 
     /// Account someone asked a QR for; the window stays on its QR until it links.
@@ -181,6 +184,8 @@ final class RelayModel: ObservableObject {
         case "logged_out_by_phone": return ("Removed from the phone", "iphone.slash", Theme.red)
         case "reclaiming": return ("Taking the session back", "arrow.uturn.backward.circle.fill", Theme.amber)
         case "action_failed": return (detail, "xmark.octagon.fill", Theme.red)
+        case "send_refused": return ("Send refused: \(detail)", "hand.raised.fill", Theme.red)
+        case "assistant_settings": return ("Assistant reply settings changed", "sparkles", Theme.purple)
         case "blocked": return ("Blocked: \(detail)", "lock.fill", Theme.red)
         case "sent": return ("Sent a message for Codex/Claude", "paperplane.fill", Theme.teal)
         case "account_added": return ("Account added", "plus.circle.fill", Theme.blue)
@@ -194,6 +199,7 @@ final class RelayModel: ObservableObject {
     func start() {
         if let scene = DemoData.scene {
             status = DemoData.status(for: scene)
+            assistant = DemoData.assistant
             if scene == "qr" { linkingAccountId = "shop" }
             if scene == "setup" { linkingAccountId = "main" }
             if scene == "add" { wizardName = "Work" }
@@ -398,6 +404,38 @@ final class RelayModel: ObservableObject {
         brokenSince[id] = nil
         notified.remove(id)
         await perform("Removing…") { try await self.client.removeAccount(id) }
+    }
+
+    func loadAssistant() async {
+        if DemoData.scene != nil { return }
+        do {
+            assistant = try await client.assistant()
+            assistantError = nil
+        } catch {
+            assistantError = "Could not load the assistant settings: \(error.localizedDescription)"
+        }
+    }
+
+    func saveAssistant(_ change: [String: Any]) async {
+        if DemoData.scene != nil { return }
+        do {
+            assistant = try await client.saveAssistant(change)
+            assistantError = nil
+        } catch {
+            assistantError = error.localizedDescription
+            await loadAssistant()
+        }
+    }
+
+    /// One line for the menu: where assistant replies come from.
+    var assistantSummary: String? {
+        guard let settings = assistant else { return nil }
+        let from = settings.replyFrom == AssistantSettings.sameNumber
+            ? "from the number they wrote to" : "always from \(account(settings.replyFrom)?.label ?? settings.replyFrom)"
+        let off = accounts.filter { !settings.rules($0.id).allowSend }.map(\.label)
+        let signed = accounts.contains { !settings.rules($0.id).signature.isEmpty }
+        return (["Replies \(from)"] + (off.isEmpty ? [] : ["never \(off.joined(separator: ", "))"])
+                + (signed ? ["signed"] : [])).joined(separator: " · ")
     }
 
     /// Service events and this app's own, oldest first.

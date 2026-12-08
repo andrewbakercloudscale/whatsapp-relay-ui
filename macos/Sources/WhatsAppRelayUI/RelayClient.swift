@@ -187,12 +187,16 @@ struct RelayClient {
     }
     func removeAccount(_ id: String) async throws -> HostStatus { try await call("DELETE", "/v1/accounts/\(escape(id))") }
     func system() async throws -> SystemInfo { try await call("GET", "/v1/system") }
+    func assistant() async throws -> AssistantSettings { try await call("GET", "/v1/assistant") }
+    func saveAssistant(_ change: [String: Any]) async throws -> AssistantSettings {
+        try await call("PUT", "/v1/assistant", body: change)
+    }
 
     private func escape(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
     }
 
-    private func call<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> T {
+    private func call<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> T {
         guard let token = try? String(contentsOf: RelayConfig.tokenFile, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty
         else { throw RelayError.serviceDown("no token file yet") }

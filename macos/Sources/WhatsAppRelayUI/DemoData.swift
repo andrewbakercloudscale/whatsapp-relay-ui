@@ -3,6 +3,12 @@ import Foundation
 /// Made-up status for screenshots and UI work: `--demo setup|single|multi|qr|add|added|down`.
 /// No real numbers, names or messages, so the pictures can go in the public README.
 enum DemoData {
+    /// Personal is off limits; replies always come from Work, signed.
+    static let assistant = AssistantSettings(replyFrom: "work", accounts: [
+        "main": .init(allowSend: false, signature: ""),
+        "work": .init(allowSend: true, signature: "Alex's AI Assistant"),
+    ])
+
     static var scene: String? {
         let args = CommandLine.arguments
         guard let index = args.firstIndex(of: "--demo"), index + 1 < args.count else { return nil }
