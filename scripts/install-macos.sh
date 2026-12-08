@@ -385,7 +385,7 @@ setup_server() {
     tty_flag=(-t)
     input=/dev/tty
   fi
-  PATH="${SSH_PATH}" ssh "${tty_flag[@]}" -o ConnectTimeout=30 "${REMOTE}" \
+  PATH="${SSH_PATH}" ssh ${tty_flag[@]+"${tty_flag[@]}"} -o ConnectTimeout=30 "${REMOTE}" \
     "bash /tmp/whatsapp-relay-install-server.sh --no-link --tz '${tz}'; rc=\$?; rm -f /tmp/whatsapp-relay-install-server.sh; exit \$rc" \
     <"${input}" || die "the install on ${REMOTE} failed (see above)"
 
