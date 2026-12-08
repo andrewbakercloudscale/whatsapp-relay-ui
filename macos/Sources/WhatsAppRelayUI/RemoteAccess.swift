@@ -13,6 +13,9 @@ struct RemoteAccessStatus: Decodable {
     let publicUrl: String?
     let connector: String?
     let clients: [Client]
+    /// The code that works right now (expiry and tries only); nil when none does. Older servers omit it.
+    struct Pairing: Decodable { let expiresAt: String; let attemptsLeft: Int }
+    let pairing: Pairing?
 }
 
 private struct PairingCode: Decodable {
@@ -34,6 +37,8 @@ struct RemoteAccessCard: View {
     @State private var knownClients: Set<String> = []
     @State private var connected: String?
     @State private var now = Date()
+    /// Our code stopped working because another was made (the Pi command, another Mac).
+    @State private var replaced = false
 
     var body: some View {
         Card(title: "Remote access for ChatGPT / Dot", symbol: "globe", tint: Theme.teal) {
@@ -127,6 +132,11 @@ struct RemoteAccessCard: View {
                     Button { copy(code.code) } label: { Image(systemName: "doc.on.doc") }
                         .buttonStyle(PillButton(color: Theme.teal)).help("Copy the code")
                     Text(remaining(code)).font(.caption).foregroundStyle(.secondary)
+                } else if replaced {
+                    Text("A newer code was made elsewhere (on the server), so this one stopped working. Use that one, or:")
+                        .font(.caption).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+                    Button { replaced = false; Task { await pair() } } label: { Label("New code", systemImage: "arrow.clockwise") }
+                        .buttonStyle(PillButton(color: Theme.teal))
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -171,6 +181,7 @@ struct RemoteAccessCard: View {
         knownClients = Set(status.clients.map(\.id))
         connected = nil
         code = nil
+        replaced = false
         connecting = true
         if let url = URL(string: "https://chatgpt.com/#settings/Connectors") { NSWorkspace.shared.open(url) }
     }
@@ -181,7 +192,7 @@ struct RemoteAccessCard: View {
         var lastPoll = Date.distantPast
         while connecting && !Task.isCancelled {
             now = Date()
-            if code == nil || (code.flatMap(expiry).map { $0.timeIntervalSince(now) < 5 } ?? false) {
+            if !replaced && (code == nil || (code.flatMap(expiry).map { $0.timeIntervalSince(now) < 5 } ?? false)) {
                 await pair()
             }
             if now.timeIntervalSince(lastPoll) >= 4 {
@@ -192,6 +203,15 @@ struct RemoteAccessCard: View {
                     connecting = false
                     code = nil
                     return
+                }
+                // The code on screen must be the one the server takes. A code made elsewhere
+                // replaces ours: say so rather than show a dead code. Used up or expired: make another.
+                if let shown = code, let status {
+                    if let live = status.pairing {
+                        if live.expiresAt != shown.expiresAt { code = nil; replaced = true }
+                    } else if !replaced {
+                        await pair()
+                    }
                 }
             }
             try? await Task.sleep(for: .seconds(1))

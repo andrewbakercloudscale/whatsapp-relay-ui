@@ -11,6 +11,7 @@
 import process from "node:process";
 
 import {
+  activePairing,
   listRemoteClients,
   loadRemoteConfig,
   newPairingCode,
@@ -28,8 +29,9 @@ function out(value, text) {
 async function status() {
   const { publicUrl } = await loadRemoteConfig();
   const clients = await listRemoteClients();
+  const pairing = await activePairing();
   const connector = publicUrl ? `${publicUrl}/mcp` : null;
-  out({ enabled: Boolean(publicUrl), publicUrl, connector, clients }, [
+  out({ enabled: Boolean(publicUrl), publicUrl, connector, clients, pairing }, [
     publicUrl ? `Remote access: on. Connector URL: ${connector}` : "Remote access: off. Turn it on: whatsapp-relay remote enable https://your-address",
     ...(clients.length
       ? clients.map((c) => `  signed in: ${c.name} (${c.redirect ? new URL(c.redirect).host : "?"}), last token ${c.lastSeen}`)

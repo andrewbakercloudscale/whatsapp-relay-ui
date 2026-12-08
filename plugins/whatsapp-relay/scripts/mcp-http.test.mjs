@@ -8,7 +8,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { createApp } from "./mcp-http.mjs";
-import { RemoteAuthProvider, checkPairingCode, listRemoteClients, newPairingCode } from "./remote-auth.mjs";
+import { RemoteAuthProvider, activePairing, checkPairingCode, listRemoteClients, newPairingCode } from "./remote-auth.mjs";
 
 function fakeServer() {
   const server = new McpServer({ name: "t", version: "1" });
@@ -121,6 +121,23 @@ test("pairing code: five wrong tries use it up", async () => {
     assert.equal((await checkPairingCode(code, dir)).ok, false);
     const fresh = await newPairingCode(dir, Date.now() - 11 * 60_000);
     assert.equal((await checkPairingCode(fresh.code, dir)).ok, false, "expired after 10 minutes");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("active pairing: reports the live code's expiry, a newer code replaces it, a right guess uses it up", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pair-"));
+  try {
+    assert.equal(await activePairing(dir), null);
+    const first = await newPairingCode(dir);
+    assert.deepEqual(await activePairing(dir), { expiresAt: first.expiresAt, attemptsLeft: 5 });
+    const second = await newPairingCode(dir, Date.now() + 1000);
+    assert.notEqual((await activePairing(dir)).expiresAt, first.expiresAt);
+    assert.equal((await checkPairingCode(first.code, dir)).ok, false);
+    assert.equal((await activePairing(dir)).attemptsLeft, 4);
+    assert.equal((await checkPairingCode(second.code, dir)).ok, true);
+    assert.equal(await activePairing(dir), null);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

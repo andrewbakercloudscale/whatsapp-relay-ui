@@ -66,6 +66,13 @@ export async function newPairingCode(dir = remoteDir, now = Date.now()) {
   return { code, expiresAt: new Date(now + PAIRING_TTL_MS).toISOString() };
 }
 
+/** The code that would work right now (its expiry and tries, never the code), or null. */
+export async function activePairing(dir = remoteDir, now = Date.now()) {
+  const pairing = await readJson(path.join(dir, "pairing.json"), null);
+  if (!pairing || pairing.expiresAt < now || pairing.attemptsLeft <= 0) return null;
+  return { expiresAt: new Date(pairing.expiresAt).toISOString(), attemptsLeft: pairing.attemptsLeft };
+}
+
 /** Uses up the code on success; a wrong guess costs one of its tries. */
 export async function checkPairingCode(input, dir = remoteDir, now = Date.now()) {
   const file = path.join(dir, "pairing.json");
