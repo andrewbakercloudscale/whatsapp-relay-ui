@@ -17,7 +17,7 @@ enum RelayConfig {
     static var tokenFile: URL { dataDir.appendingPathComponent("relay-host.token") }
     static var logFile: URL { dataDir.appendingPathComponent("relay-host.log") }
 
-    /// The ssh host running the service (Pi mode, `install-macos.sh --pi`), or nil when it runs on this Mac.
+    /// The ssh host running the service (server mode, `install-macos.sh --server`), or nil when it runs on this Mac.
     static var remote: String? {
         let value = string("WARelayRemote", fallback: "").trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? nil : value
@@ -28,7 +28,7 @@ enum RelayConfig {
 
     /// Where the relay service runs, shown on every account card.
     enum Kind { case local, server(String), cloudflare }
-    /// `WARelayKind` = cloudflare marks a Cloudflare-hosted relay; otherwise an ssh host means a server (Pi).
+    /// `WARelayKind` = cloudflare marks a Cloudflare-hosted relay; otherwise an ssh host means a Linux server (server mode).
     static var kind: Kind {
         if string("WARelayKind", fallback: "") == "cloudflare" { return .cloudflare }
         if let remote { return .server(remote) }
@@ -162,7 +162,7 @@ enum RelayError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .serviceDown(let why):
-            if let remote = RelayConfig.remote { return "Can't reach the relay on \(remote) (\(why)). Is the Pi up and the tunnel connected?" }
+            if let remote = RelayConfig.remote { return "Can't reach the relay on \(remote) (\(why)). Is the server up and the tunnel connected?" }
             return "Relay service is not running (\(why))."
         case .http(let code, let message): return message.isEmpty ? "Relay host error \(code)" : message
         }
@@ -245,24 +245,24 @@ enum ServiceControl {
     static var target: String { "gui/\(getuid())/\(RelayConfig.launchdLabel)" }
     static var plist: String { NSHomeDirectory() + "/Library/LaunchAgents/\(RelayConfig.launchdLabel).plist" }
 
-    /// Run the Pi's `whatsapp-relay` command over ssh.
+    /// Run the server's `whatsapp-relay` command over ssh.
     static func remote(_ command: String) -> (Int32, String) {
-        guard let host = RelayConfig.remote else { return (-1, "not in Pi mode") }
+        guard let host = RelayConfig.remote else { return (-1, "not in server mode") }
         return run(["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", host, ".local/bin/whatsapp-relay \(command)"], tool: "/usr/bin/ssh")
     }
 
     /// Turn cloudflared/ssh noise into a sentence. "connection reset by peer" on :443 plus
     /// "Connection closed by UNKNOWN port 65535" means this Mac never reached Cloudflare's edge
-    /// (a flaky hotspot or captive portal): the Pi was not asked anything, so it is not down.
+    /// (a flaky hotspot or captive portal): the server was not asked anything, so it is not down.
     static func explainSSHFailure(_ output: String) -> String {
         let raw = output.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = raw.lowercased()
         if lower.contains("connection reset by peer") || lower.contains("port 65535") || lower.contains("i/o timeout")
             || lower.contains("no such host") || lower.contains("network is unreachable") {
-            return "this Mac's network dropped the connection to Cloudflare before it reached the Pi. "
+            return "this Mac's network dropped the connection to Cloudflare before it reached the server. "
                 + "Check the Wi-Fi or hotspot; the tunnel reconnects on its own once traffic flows."
         }
-        if lower.contains("permission denied") { return "the Pi refused the ssh key (\(raw))" }
+        if lower.contains("permission denied") { return "the server refused the ssh key (\(raw))" }
         return raw
     }
 

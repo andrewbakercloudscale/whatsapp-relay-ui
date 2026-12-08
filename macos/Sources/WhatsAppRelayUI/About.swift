@@ -262,7 +262,7 @@ struct AboutView: View {
                 linkRow("Built on", "codex-whatsapp-relay by Adolfo Builes", "arrow.triangle.branch", Theme.teal, Project.upstream)
                 linkRow("Licence", "MIT", "checkmark.seal.fill", Theme.green, Project.licence)
             }
-            Text(RelayConfig.remote.map { "The service runs on \($0) and your messages stay there and on this Mac. It talks only to WhatsApp; its admin API listens on the Pi's 127.0.0.1 behind a token, reached through an ssh tunnel. Message previews are shown here and never written to disk by the service." }
+            Text(RelayConfig.remote.map { "The service runs on \($0) and your messages stay there and on this Mac. It talks only to WhatsApp; its admin API listens on the server's 127.0.0.1 behind a token, reached through an ssh tunnel. Message previews are shown here and never written to disk by the service." }
                  ?? "Your messages stay on this Mac. The service talks only to WhatsApp, and the admin API listens on 127.0.0.1 behind a token. Message previews are shown here and never written to disk by the service.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

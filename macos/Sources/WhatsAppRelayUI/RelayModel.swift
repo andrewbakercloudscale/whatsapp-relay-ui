@@ -24,6 +24,10 @@ final class RelayModel: ObservableObject {
     @Published private(set) var status: HostStatus?
     @Published private(set) var serviceError: String?
     @Published private(set) var lastChecked: Date?
+    /// This Mac has no working internet (dead hotspot, captive portal), so a remote relay
+    /// or WhatsApp itself is out of reach without anything being wrong with the relay.
+    @Published private(set) var offline = false
+    private var lastProbe: Date?
     @Published var actionMessage: String?
     @Published var busy = false
 
@@ -68,12 +72,19 @@ final class RelayModel: ObservableObject {
 
     /// Worst of all accounts: one broken number turns the icon red.
     var health: Health {
+        if offline && hasProblem { return .working }
         if serviceError != nil { return .broken }
         if status?.blockedBy != nil { return .broken }
         return accounts.map { Health($0.health) }.max() ?? .unknown
     }
 
+    /// Something looks broken: the service unreachable, or an account down.
+    var hasProblem: Bool {
+        serviceError != nil || accounts.contains { Health($0.health) == .broken }
+    }
+
     var headline: String {
+        if offline && hasProblem { return "This Mac is offline" }
         if serviceError != nil { return "Relay service not running" }
         if status?.blockedBy != nil { return "Blocked by another relay process" }
         guard status != nil else { return "Checking…" }
@@ -84,6 +95,7 @@ final class RelayModel: ObservableObject {
     }
 
     var shortStatus: String {
+        if offline && hasProblem { return "Mac offline" }
         if serviceError != nil { return "Service down" }
         if status?.blockedBy != nil { return "Blocked" }
         guard status != nil else { return "Checking" }
@@ -193,6 +205,7 @@ final class RelayModel: ObservableObject {
         do {
             let latest = try await client.status()
             status = latest
+            if serviceError != nil, !busy { actionMessage = nil }  // a stale "restart failed" once it is back
             serviceError = nil
             if let id = linkingAccountId, account(id)?.status == "connected" || account(id) == nil {
                 linkingAccountId = nil
@@ -201,7 +214,21 @@ final class RelayModel: ObservableObject {
             serviceError = error.localizedDescription
         }
         lastChecked = Date()
+        await checkNetwork()
         evaluateAlerts()
+    }
+
+    /// Only while something looks broken, at most every 10 s: is it this Mac's network?
+    private func checkNetwork() async {
+        guard hasProblem else { offline = false; return }
+        if let last = lastProbe, Date().timeIntervalSince(last) < 10 { return }
+        lastProbe = Date()
+        let online = await NetworkProbe.online()
+        if offline && online, RelayConfig.remote != nil {
+            // Back online: reconnect the tunnel now rather than at its next retry.
+            Task.detached { ServiceControl.run(["kickstart", "-k", "gui/\(getuid())/\(RelayConfig.tunnelLabel)"]) }
+        }
+        offline = !online
     }
 
     private func evaluateAlerts() {
@@ -227,6 +254,13 @@ final class RelayModel: ObservableObject {
                 for account in accounts where Health(account.health) == .broken { notified.insert(account.id) }
                 onNeedsAttention?()
             }
+        }
+
+        // No internet here: nothing is wrong with the relay, so hold every alert until it is back.
+        if offline {
+            serviceBrokenSince = nil
+            brokenSince.removeAll()
+            return
         }
 
         // The service itself.
@@ -389,11 +423,11 @@ final class RelayModel: ObservableObject {
             NSWorkspace.shared.open(RelayConfig.logFile)
             return
         }
-        // The log lives on the Pi: fetch its tail and open that.
+        // The log lives on the server: fetch its tail and open that.
         actionMessage = "Fetching the log from \(RelayConfig.whereLabel)…"
         Task {
             let (code, output) = await Task.detached { ServiceControl.remote("log 500") }.value
-            let file = RelayConfig.dataDir.appendingPathComponent("relay-host.pi.log")
+            let file = RelayConfig.dataDir.appendingPathComponent("relay-host.server.log")
             if code == 0, (try? output.write(to: file, atomically: true, encoding: .utf8)) != nil {
                 actionMessage = nil
                 NSWorkspace.shared.open(file)
@@ -461,5 +495,30 @@ final class RelayModel: ObservableObject {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
         return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
+
+/// Whether this Mac can reach the internet at all. Two unrelated hosts over HTTPS, so a
+/// captive portal (which cannot answer TLS for them) counts as offline too.
+enum NetworkProbe {
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 6
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
+    static func online() async -> Bool {
+        // Any HTTPS answer at all proves traffic flows; the status code does not matter.
+        for url in ["https://www.apple.com/library/test/success.html", "https://www.cloudflare.com/cdn-cgi/trace"] {
+            var request = URLRequest(url: URL(string: url)!)
+            request.httpMethod = "HEAD"
+            if let (_, response) = try? await session.data(for: request), response is HTTPURLResponse {
+                return true
+            }
+        }
+        return false
     }
 }

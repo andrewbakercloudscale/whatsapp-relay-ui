@@ -16,14 +16,14 @@ usage() {
   cat <<USAGE
 Installs or updates WhatsApp Relay into ${DEST}
 
-usage: get.sh [--no-codex] [--no-claude] [--no-migrate] [--pi <ssh host> [--fresh] | --local] [--help]
+usage: get.sh [--no-codex] [--no-claude] [--no-migrate] [--server <ssh host> [--fresh] | --local] [--help]
 
   --no-codex    do not point Codex's whatsapp-relay plugin at this install
   --no-claude   do not add it to Claude Code and Claude Desktop
   --no-migrate  do not copy the WhatsApp session from an earlier install
-  --pi HOST     run the service on a Raspberry Pi (ssh host) instead of this Mac
-  --fresh       with --pi: link the Pi with a new QR code instead of copying the session
-  --local       move the service back from the Pi to this Mac
+  --server HOST run the service on a Linux server (an ssh host: a Pi, a VPS...) instead of this Mac
+  --fresh       with --server: link the server with a new QR code instead of copying the session
+  --local       move the service back from the server to this Mac
 
 environment:
   WA_RELAY_DIR  where to keep the checkout (default ~/.local/share/whatsapp-relay-ui)

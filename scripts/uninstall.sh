@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Removes WhatsApp Relay UI from this Mac (and from the Pi, in Pi mode):
+# Removes WhatsApp Relay UI from this Mac (and from the server, in server mode):
 #
 #     curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/uninstall.sh | bash
 #
@@ -27,13 +27,13 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<USAGE
-Removes WhatsApp Relay UI: service, Pi service (in Pi mode), menu bar app, checkout,
+Removes WhatsApp Relay UI: service, server service (in server mode), menu bar app, checkout,
 and its registration with Codex (and so the ChatGPT app), Claude Code and Claude Desktop.
 
 usage: uninstall.sh [--purge] [--yes]
 
   --purge   also unlink WhatsApp and delete the session and message cache
-            (${DATA_DIR}, and the Pi's data in Pi mode); asks first unless --yes
+            (${DATA_DIR}, and the server's data in server mode); asks first unless --yes
   --yes     do not ask before --purge
 USAGE
 }
@@ -69,17 +69,20 @@ unlink_accounts() {
   done
 }
 
-remove_pi() {
+remove_server() {
   local host="$1" purge="$2"
   log "Removing the relay service from ${host}"
-  local cmd='systemctl --user disable --now whatsapp-relay.service 2>/dev/null || true
-rm -f ~/.config/systemd/user/whatsapp-relay.service ~/.local/bin/whatsapp-relay
-systemctl --user daemon-reload 2>/dev/null || true
+  # Root installs a system service, everyone else a user service.
+  local cmd='if [ "$(id -u)" = 0 ]; then sc="systemctl"; unit=/etc/systemd/system/whatsapp-relay.service
+else sc="systemctl --user"; unit=~/.config/systemd/user/whatsapp-relay.service; fi
+$sc disable --now whatsapp-relay.service 2>/dev/null || true
+rm -f "$unit" ~/.local/bin/whatsapp-relay
+$sc daemon-reload 2>/dev/null || true
 rm -rf ~/.local/share/whatsapp-relay-ui'
   if [[ "${purge}" == 1 ]]; then cmd+=$'\nrm -rf ~/.local/share/whatsapp-relay-data'; fi
   remote_ssh "${host}" "${cmd}" \
-    || warn "Could not reach ${host}. On the Pi run: systemctl --user disable --now whatsapp-relay; rm -rf ~/.local/share/whatsapp-relay-ui ~/.local/bin/whatsapp-relay ~/.config/systemd/user/whatsapp-relay.service"
-  if [[ "${purge}" != 1 ]]; then log "Kept the Pi's WhatsApp session in ~/.local/share/whatsapp-relay-data on ${host}"; fi
+    || warn "Could not reach ${host}. On the server run: systemctl --user disable --now whatsapp-relay; rm -rf ~/.local/share/whatsapp-relay-ui ~/.local/bin/whatsapp-relay ~/.config/systemd/user/whatsapp-relay.service"
+  if [[ "${purge}" != 1 ]]; then log "Kept the server's WhatsApp session in ~/.local/share/whatsapp-relay-data on ${host}"; fi
 }
 
 remove_agents() {
@@ -153,7 +156,7 @@ main() {
       *) usage >&2; die "unknown option ${arg}" ;;
     esac
   done
-  [[ "$(uname -s)" == "Darwin" ]] || die "this removes the Mac install; on a Pi on its own see the README"
+  [[ "$(uname -s)" == "Darwin" ]] || die "this removes the Mac install; on a Linux server on its own see the README"
 
   if (( purge && !yes )); then
     [[ -r /dev/tty ]] || die "--purge deletes your WhatsApp session; add --yes to confirm"
@@ -168,7 +171,7 @@ main() {
   remote="$(tr -d '[:space:]' < "${DATA_DIR}/relay-remote" 2>/dev/null || true)"
 
   if (( purge )); then unlink_accounts; fi
-  if [[ -n "${remote}" ]]; then remove_pi "${remote}" "${purge}"; fi
+  if [[ -n "${remote}" ]]; then remove_server "${remote}" "${purge}"; fi
   remove_agents
   remove_app
   remove_codex "${node}"

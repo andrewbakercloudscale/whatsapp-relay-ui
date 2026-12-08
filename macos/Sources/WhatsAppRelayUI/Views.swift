@@ -81,9 +81,15 @@ struct NoticeView: View {
     @ObservedObject var model: RelayModel
 
     var body: some View {
-        if model.serviceError != nil || model.status?.blockedBy != nil || model.actionMessage != nil {
+        if model.serviceError != nil || (model.offline && model.hasProblem) || model.status?.blockedBy != nil || model.actionMessage != nil {
             VStack(alignment: .leading, spacing: 8) {
-                if let error = model.serviceError {
+                if model.offline && model.hasProblem {
+                    Label("This Mac has no internet (the Wi-Fi or hotspot is not passing traffic). "
+                          + (RelayConfig.remote.map { "The relay on \($0) is most likely fine; " } ?? "")
+                          + "this clears by itself when the network is back.",
+                          systemImage: "wifi.slash")
+                        .font(.callout).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+                } else if let error = model.serviceError {
                     Label(error, systemImage: "exclamationmark.octagon.fill")
                         .font(.callout).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
                     Button { Task { await model.restartService() } } label: { Label("Start service", systemImage: "play.fill") }

@@ -40,7 +40,7 @@ Then **quit and reopen** the ChatGPT app (Codex), Claude Code and Claude Desktop
 
 From a clone: `npm ci && bash scripts/install-macos.sh`.
 
-To remove (service, the Pi service in Pi mode, the app, the checkout, and the
+To remove (service, the server's service in server mode, the app, the checkout, and the
 `whatsapp-relay` entries in Codex, Claude Code and Claude Desktop; each config file is backed
 up first as `*.bak-<time>`):
 
@@ -136,8 +136,8 @@ again. Rename an account later with **✎** on its card.
 The same `whatsapp-relay` MCP server is registered with Codex, Claude Code and Claude
 Desktop. Codex here includes the Codex inside the **ChatGPT app**, and so assistants that run
 there (such as Dot): they get the WhatsApp tools from the same plugin, with nothing extra to
-set up. Each app loads the tools when it starts, so after an install, update or move to the
-Pi, **quit and reopen** it (⌘Q); until then it keeps using the old copy (for example, it
+set up. Each app loads the tools when it starts, so after an install, update or move to a
+server, **quit and reopen** it (⌘Q); until then it keeps using the old copy (for example, it
 can't start new chats). Ask in plain language ("what did Jordan say on WhatsApp today?", "reply to the
 book club on my Work WhatsApp that I'm running late"). The tools:
 
@@ -159,40 +159,46 @@ messages all go through the service, so they work while the Mac is locked. Sched
 messages wait in the service's outbox and go out on time; if the account is offline then,
 they go when it reconnects.
 
-## Optional: run it on a Raspberry Pi
+## Optional: server mode (run it on a Linux server)
 
 A locked Mac is fine, but a sleeping or closed one is not: the service sleeps with it. To
-keep WhatsApp (and scheduled messages) going regardless, run the service on a Raspberry Pi
-or any always on Linux box with systemd, and keep using everything from the Mac:
+keep WhatsApp (and scheduled messages) going regardless, run the service on any always on
+Linux server with systemd (a Raspberry Pi, a VPS, a home server) and keep using everything
+from the Mac:
 
 Paste this in Terminal on the Mac (it installs or updates the Mac side too):
 
 ```
-curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/get.sh | bash -s -- --pi pi
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/get.sh | bash -s -- --server myserver
 ```
 
-`pi` is any host you can `ssh` to without a password (an entry in `~/.ssh/config` is
+`myserver` is any host you can `ssh` to without a password (an entry in `~/.ssh/config` is
 fine, including a Cloudflare tunnel). The script:
 
-1. installs Node.js 22 if needed, the code in `~/.local/share/whatsapp-relay-ui` and a
-   systemd user service `whatsapp-relay` on the Pi (with linger, so it runs with nobody
-   logged in and after a reboot), in this Mac's time zone;
-2. stops the service on this Mac and copies its WhatsApp session to the Pi, so there is
-   no new QR scan (`--fresh` links the Pi with a new code instead);
+1. installs git, curl and Node.js 22 if needed (apt, dnf/yum, zypper or pacman), the code
+   in `~/.local/share/whatsapp-relay-ui` and a systemd service `whatsapp-relay` on the
+   server, in this Mac's time zone. As a normal user it is a user service with linger (it
+   runs with nobody logged in and after a reboot); as root, a system service;
+2. stops the service on this Mac and copies its WhatsApp session to the server, so there
+   is no new QR scan (`--fresh` links the server with a new code instead);
 3. keeps an ssh tunnel (LaunchAgent `com.andrewbaker.whatsapp-relay.tunnel`) from this
-   Mac's 127.0.0.1:47321 to the Pi's, so the menu bar app works as before (the header
-   says *on pi*; restart and log act on the Pi);
+   Mac's 127.0.0.1:47321 to the server's, so the menu bar app works as before (the header
+   says *on myserver*; restart and log act on the server);
 4. registers the MCP server with Codex, Claude Code and Claude Desktop as
-   `ssh pi .local/bin/whatsapp-relay mcp`, so it runs on the Pi next to the service.
+   `ssh myserver .local/bin/whatsapp-relay mcp`, so it runs on the server next to the service.
 
-Updates (About → Update now, or the install line) keep Pi mode and update the Pi too.
-On the Pi, `whatsapp-relay status | link | add <name> | logs | restart` manage it
+Supports Debian, Ubuntu and Raspberry Pi OS; Fedora, RHEL, Rocky, Alma and Amazon Linux;
+openSUSE; Arch. Not on Alpine, WSL without systemd or a plain container (no systemd).
+`--pi` is the old name for `--server` and still works.
+
+Updates (About → Update now, or the install line) keep server mode and update the server
+too. On the server, `whatsapp-relay status | link | add <name> | logs | restart` manage it
 without the Mac (`link` prints the QR code in the terminal). To bring the service back
-to the Mac, with the Pi's session, paste the same line with `--local` in place of
-`--pi pi`. On a Pi on its own:
+to the Mac, with the server's session, paste the same line with `--local` in place of
+`--server myserver`. On a server on its own:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/install-pi.sh | bash
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/install-server.sh | bash
 ```
 
 ### About and updates
@@ -244,9 +250,10 @@ cached plugin's `.mcp.json` at the checkout, and adds `whatsapp-relay` to `~/.cl
 - LaunchAgent: `~/Library/LaunchAgents/com.andrewbaker.whatsapp-relay.host.plist`
 - Logs: `~/Library/Application Support/WhatsAppRelayUI/relay-host.log`
 - CLI: `npm run whatsapp:status`
-- Pi mode: `relay-remote` in the data folder names the Pi; the tunnel log is
-  `tunnel.log` there. On the Pi: data in `~/.local/share/whatsapp-relay-data`, service
-  `~/.config/systemd/user/whatsapp-relay.service`, command `~/.local/bin/whatsapp-relay`
+- Server mode: `relay-remote` in the data folder names the server; the tunnel log is
+  `tunnel.log` there. On the server: data in `~/.local/share/whatsapp-relay-data`, service
+  `~/.config/systemd/user/whatsapp-relay.service` (as root:
+  `/etc/systemd/system/whatsapp-relay.service`), command `~/.local/bin/whatsapp-relay`
 
 ## Limits
 

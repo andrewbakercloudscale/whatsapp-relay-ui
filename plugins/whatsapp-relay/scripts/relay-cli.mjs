@@ -1,4 +1,4 @@
-// Terminal admin for a relay host without the menu bar app (a Raspberry Pi):
+// Terminal admin for a relay host without the menu bar app (server mode on a Linux server):
 //
 //   node relay-cli.mjs status          accounts and their state
 //   node relay-cli.mjs link [account]  show the QR code in the terminal until it is scanned
