@@ -477,6 +477,9 @@ struct MainWindowView: View {
                     if model.accounts.first(where: { $0.main })?.hasCreds == true {
                         AddAccountButton(action: addAccount)
                         AssistantCard(model: model)
+                        if RelayConfig.remote != nil && DemoData.scene == nil {
+                            RemoteAccessCard()
+                        }
                     }
                 }
                 if !model.allEvents.isEmpty {

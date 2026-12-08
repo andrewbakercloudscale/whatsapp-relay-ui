@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
+import { createApp } from "./mcp-http.mjs";
+import { RemoteAuthProvider, checkPairingCode, listRemoteClients, newPairingCode } from "./remote-auth.mjs";
+
+function fakeServer() {
+  const server = new McpServer({ name: "t", version: "1" });
+  server.tool("ping", "says pong", async () => ({ content: [{ type: "text", text: "pong" }] }));
+  return server;
+}
+
+async function withApp(run) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "remote-"));
+  const provider = new RemoteAuthProvider({ dir });
+  let listener;
+  try {
+    // Port first, so the issuer URL matches where it listens.
+    const probe = (await import("node:http")).createServer();
+    await new Promise((r) => probe.listen(0, "127.0.0.1", r));
+    const port = probe.address().port;
+    await new Promise((r) => probe.close(r));
+    const base = `http://localhost:${port}`;
+    const app = createApp({ publicUrl: base, provider, createServer: fakeServer });
+    listener = await new Promise((r) => { const s = app.listen(port, "127.0.0.1", () => r(s)); });
+    await run({ base, dir });
+  } finally {
+    listener?.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+const mcpHeaders = (token) => ({
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+  ...(token ? { authorization: `Bearer ${token}` } : {})
+});
+
+test("remote MCP: no token gets a 401 that points at the OAuth metadata", async () => {
+  await withApp(async ({ base }) => {
+    const res = await fetch(`${base}/mcp`, { method: "POST", headers: mcpHeaders(), body: "{}" });
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get("www-authenticate") ?? "", /resource_metadata=".*oauth-protected-resource\/mcp"/);
+    const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
+    assert.ok(meta.registration_endpoint && meta.code_challenge_methods_supported.includes("S256"));
+  });
+});
+
+test("remote MCP: register, approve with the pairing code, get a token, call a tool", async () => {
+  await withApp(async ({ base, dir }) => {
+    const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const client = await (await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [redirect], token_endpoint_auth_method: "none" })
+    })).json();
+    assert.ok(client.client_id);
+
+    const verifier = crypto.randomBytes(32).toString("base64url");
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const authUrl = new URL(`${base}/authorize`);
+    for (const [k, v] of Object.entries({ response_type: "code", client_id: client.client_id, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256", state: "s1" })) {
+      authUrl.searchParams.set(k, v);
+    }
+    const page = await (await fetch(authUrl)).text();
+    assert.match(page, /chatgpt\.com/);
+    assert.match(page, /pairing code/i);
+
+    const form = (code) => new URLSearchParams({ client_id: client.client_id, redirect_uri: redirect, code_challenge: challenge, state: "s1", scope: "", resource: "", pairing_code: code });
+    const { code: pairing } = await newPairingCode(dir);
+
+    const wrong = await fetch(`${base}/approve`, { method: "POST", body: form("00000000" === pairing ? "11111111" : "00000000"), redirect: "manual" });
+    assert.equal(wrong.status, 400);
+    assert.match(await wrong.text(), /wrong/);
+
+    const ok = await fetch(`${base}/approve`, { method: "POST", body: form(pairing), redirect: "manual" });
+    assert.equal(ok.status, 302);
+    const back = new URL(ok.headers.get("location"));
+    assert.equal(back.origin + back.pathname, redirect);
+    assert.equal(back.searchParams.get("state"), "s1");
+
+    const tokens = await (await fetch(`${base}/token`, {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: "authorization_code", code: back.searchParams.get("code"), code_verifier: verifier, client_id: client.client_id, redirect_uri: redirect })
+    })).json();
+    assert.ok(tokens.access_token, JSON.stringify(tokens));
+
+    const call = async (token, body) => fetch(`${base}/mcp`, { method: "POST", headers: mcpHeaders(token), body: JSON.stringify(body) });
+    const init = await call(tokens.access_token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    assert.equal(init.status, 200);
+    const result = await (await call(tokens.access_token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ping", arguments: {} } })).json();
+    assert.equal(result.result.content[0].text, "pong");
+
+    // The code is single use, and refresh rotates the tokens.
+    const reused = await fetch(`${base}/approve`, { method: "POST", body: form(pairing), redirect: "manual" });
+    assert.equal(reused.status, 400);
+    const refreshed = await (await fetch(`${base}/token`, {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: client.client_id })
+    })).json();
+    assert.ok(refreshed.access_token && refreshed.access_token !== tokens.access_token);
+    assert.equal((await call(tokens.access_token, { jsonrpc: "2.0", id: 3, method: "tools/list" })).status, 401);
+
+    const clients = await listRemoteClients(dir);
+    assert.deepEqual(clients.map((c) => c.name), ["ChatGPT"]);
+  });
+});
+
+test("pairing code: five wrong tries use it up", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pair-"));
+  try {
+    const { code } = await newPairingCode(dir);
+    const wrong = code === "00000000" ? "11111111" : "00000000";
+    for (let i = 0; i < 5; i += 1) assert.equal((await checkPairingCode(wrong, dir)).ok, false);
+    assert.equal((await checkPairingCode(code, dir)).ok, false);
+    const fresh = await newPairingCode(dir, Date.now() - 11 * 60_000);
+    assert.equal((await checkPairingCode(fresh.code, dir)).ok, false, "expired after 10 minutes");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

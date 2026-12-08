@@ -1,4 +1,7 @@
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -276,6 +279,8 @@ function resolveChatOrError({ chatId, chatName }, store = runtime.store) {
   );
 }
 
+/** A server with every WhatsApp tool. stdio uses one; the remote (HTTP) service makes one per request. */
+export function createMcpServer() {
 const server = new McpServer({
   name: "whatsapp-relay",
   version: "0.2.0"
@@ -976,5 +981,17 @@ server.tool(
   }
 );
 
-const transport = new StdioServerTransport();
-await server.connect(transport);
+return server;
+}
+
+// Run over stdio when started directly (Codex, Claude), not when imported by mcp-http.mjs.
+function startedDirectly() {
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1] ?? "")).href;
+  } catch {
+    return false;
+  }
+}
+if (startedDirectly()) {
+  await createMcpServer().connect(new StdioServerTransport());
+}

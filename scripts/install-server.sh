@@ -31,6 +31,8 @@ else
   readonly WANTED_BY="default.target"
 fi
 readonly UNIT="whatsapp-relay.service"
+readonly MCP_UNIT="whatsapp-relay-mcp.service"
+readonly MCP_PORT="47322"
 readonly BIN="${HOME}/.local/bin/whatsapp-relay"
 readonly PORT="47321"
 
@@ -166,8 +168,10 @@ case "\${1:-status}" in
   enable)   exec ${SYSTEMCTL} enable --now ${UNIT} ;;
   datadir)  echo "${DATA_DIR}" ;;
   log)      exec tail -n "\${2:-300}" "${DATA_DIR}/relay-host.log" ;;
+  remote)   shift; "${NODE}" "\${scripts}/remote-cli.mjs" "\$@" || exit \$?
+            case "\${1:-}" in enable|disable|signout) ${SYSTEMCTL} restart ${MCP_UNIT} ;; esac ;;
   update)   exec bash "${DEST}/scripts/install-server.sh" --no-link ;;
-  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | datadir | mcp" >&2; exit 2 ;;
+  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | datadir | mcp | remote enable <url>|disable|pair|status|signout" >&2; exit 2 ;;
 esac
 BIN_EOF
   chmod 755 "${BIN}"
@@ -201,10 +205,32 @@ StandardError=append:${DATA_DIR}/relay-host.log
 WantedBy=${WANTED_BY}
 UNIT_EOF
 
+  # Remote MCP for cloud assistants. Idle (exits) until `whatsapp-relay remote enable`.
+  cat > "${UNIT_DIR}/${MCP_UNIT}" <<UNIT_EOF
+[Unit]
+Description=WhatsApp Relay remote MCP (for ChatGPT / Dot; off until enabled)
+After=${UNIT}
+
+[Service]
+ExecStart=${NODE} ${DEST}/plugins/whatsapp-relay/scripts/mcp-http.mjs
+WorkingDirectory=${DEST}
+Environment=WHATSAPP_RELAY_DATA_DIR=${DATA_DIR}
+Environment=WHATSAPP_LOG_LEVEL=warn
+Environment=WHATSAPP_RELAY_MCP_PORT=${MCP_PORT}
+${tz:+Environment=TZ=${tz}}
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:${DATA_DIR}/mcp-http.log
+StandardError=append:${DATA_DIR}/mcp-http.log
+
+[Install]
+WantedBy=${WANTED_BY}
+UNIT_EOF
+
   if [[ "$(id -u)" == 0 ]]; then
     systemctl daemon-reload
-    systemctl enable "${UNIT}" >/dev/null 2>&1
-    systemctl restart "${UNIT}"
+    systemctl enable "${UNIT}" "${MCP_UNIT}" >/dev/null 2>&1
+    systemctl restart "${UNIT}" "${MCP_UNIT}"
     return
   fi
   # Keep user services running with nobody logged in, and after a reboot.
@@ -215,8 +241,8 @@ UNIT_EOF
   fi
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   systemctl --user daemon-reload
-  systemctl --user enable "${UNIT}" >/dev/null 2>&1
-  systemctl --user restart "${UNIT}"
+  systemctl --user enable "${UNIT}" "${MCP_UNIT}" >/dev/null 2>&1
+  systemctl --user restart "${UNIT}" "${MCP_UNIT}"
 }
 
 wait_for_host() {

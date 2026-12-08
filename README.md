@@ -221,6 +221,28 @@ to the Mac, with the server's session, paste the same line with `--local` in pla
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/install-server.sh | bash
 ```
 
+### Remote access: ChatGPT / Dot without the Mac
+
+In server mode the WhatsApp connection lives on the server, but Dot (in the ChatGPT app)
+still reaches it **through the Mac**: ChatGPT app → MCP server → ssh → server. When the Mac
+sleeps or goes offline, Dot loses WhatsApp. Remote access lets ChatGPT call the server
+directly as a custom MCP connector:
+
+1. Publish the server's `127.0.0.1:47322` at an https address, for example a Cloudflare
+   tunnel route `wa-mcp.example.com → http://localhost:47322`.
+2. Turn it on: menu bar app → window → **Remote access for ChatGPT / Dot** → enter the
+   address → **Turn on** (or on the server: `whatsapp-relay remote enable https://wa-mcp.example.com`).
+3. In ChatGPT add a custom MCP connector with the **Connector URL** shown
+   (`https://wa-mcp.example.com/mcp`), authentication OAuth.
+4. ChatGPT opens a page asking for a pairing code: click **Pairing code** in the app (or
+   `whatsapp-relay remote pair` on the server) and type it in. 8 digits, 10 minutes, 5 tries.
+
+It is protected by OAuth (PKCE). Only someone who can see a pairing code can approve a
+client. Tokens last an hour and renew themselves for up to a year of use; **Sign out all**
+(or `whatsapp-relay remote signout`) cuts every assistant off. It runs as a second service,
+`whatsapp-relay-mcp`, which does nothing until it is turned on. Log: `mcp-http.log` in the
+data folder. The tools and the assistant reply rules are the same as over the Mac.
+
 ### About and updates
 
 **About** is the purple button at the bottom right of the menu and the window. It shows:
