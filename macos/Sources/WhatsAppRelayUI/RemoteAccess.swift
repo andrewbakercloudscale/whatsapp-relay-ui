@@ -29,6 +29,11 @@ struct RemoteAccessCard: View {
     @State private var address = ""
     @State private var code: PairingCode?
     @State private var copied = false
+    /// The guided "Connect ChatGPT" flow is open: a live code, polling until a sign-in lands.
+    @State private var connecting = false
+    @State private var knownClients: Set<String> = []
+    @State private var connected: String?
+    @State private var now = Date()
 
     var body: some View {
         Card(title: "Remote access for ChatGPT / Dot", symbol: "globe", tint: Theme.teal) {
@@ -69,29 +74,17 @@ struct RemoteAccessCard: View {
 
     @ViewBuilder
     private func enabled(_ status: RemoteAccessStatus, connector: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Connector URL").font(.callout.weight(.semibold))
-            HStack(spacing: 6) {
-                Text(connector).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(connector, forType: .string)
-                    copied = true
-                } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }
-                    .buttonStyle(PillButton(color: Theme.teal))
-            }
-            Text("In ChatGPT: Settings → Connectors (or Plugins) → add a custom MCP server with this URL and OAuth. "
-                 + "ChatGPT then opens a page asking for a pairing code.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-
-        HStack(spacing: 8) {
-            Button { Task { await pair() } } label: { Label("Pairing code", systemImage: "key.fill") }
-                .buttonStyle(FilledButton(color: Theme.teal)).disabled(busy)
-            if let code {
-                Text("\(code.code.prefix(4)) \(code.code.suffix(4))")
-                    .font(.title3.monospaced().weight(.bold)).textSelection(.enabled)
-                Text("10 minutes, 5 tries").font(.caption).foregroundStyle(.secondary)
+        if connecting {
+            connectSteps(connector)
+        } else if let connected {
+            Label("\(connected) is connected. In a ChatGPT chat: + → Developer mode → WhatsApp Relay.", systemImage: "checkmark.circle.fill")
+                .font(.callout.weight(.semibold)).foregroundStyle(Theme.green).fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(spacing: 8) {
+                Button { startConnect(connector, status) } label: { Label("Connect ChatGPT", systemImage: "link.badge.plus") }
+                    .buttonStyle(FilledButton(color: Theme.teal)).disabled(busy)
+                    .help("Opens ChatGPT's connector settings, copies the address, and shows the pairing code when ChatGPT asks for it.")
+                Text("Takes about a minute, once per ChatGPT account.").font(.caption).foregroundStyle(.secondary)
             }
         }
 
@@ -112,6 +105,96 @@ struct RemoteAccessCard: View {
             Button { Task { await run("remote disable") } } label: { Label("Turn off", systemImage: "power") }
                 .buttonStyle(PillButton(color: Theme.slate)).disabled(busy)
             if busy { ProgressView().controlSize(.small) }
+        }
+    }
+
+    private func connectSteps(_ connector: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ChatGPT is open in your browser. There:").font(.callout.weight(.semibold))
+            step(1, "Settings → Apps & Connectors → Advanced: turn on Developer mode.")
+            step(2, "Apps & Connectors → Create. Name: WhatsApp Relay. Authentication: OAuth (leave client ID and secret empty).")
+            HStack(spacing: 6) {
+                step(3, "MCP server URL (already copied):")
+                Text(connector).font(.caption.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                Button { copy(connector) } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
+                    .buttonStyle(PillButton(color: Theme.teal)).help("Copy the connector URL")
+            }
+            step(4, "Tick \"I trust this application\" → Create. A page opens asking for this code:")
+            HStack(spacing: 10) {
+                if let code {
+                    Text("\(code.code.prefix(4)) \(code.code.suffix(4))")
+                        .font(.title2.monospaced().weight(.bold)).textSelection(.enabled)
+                    Button { copy(code.code) } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(PillButton(color: Theme.teal)).help("Copy the code")
+                    Text(remaining(code)).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for ChatGPT to sign in… a new code appears when this one runs out.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button { connecting = false } label: { Text("Cancel") }.buttonStyle(PillButton(color: Theme.slate))
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.teal.opacity(0.08)))
+        .task(id: connecting) { await watchConnect() }
+    }
+
+    private func step(_ number: Int, _ text: String) -> some View {
+        Text("\(number). \(text)").font(.callout).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        copied = true
+    }
+
+    private func expiry(_ code: PairingCode) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: code.expiresAt) ?? ISO8601DateFormatter().date(from: code.expiresAt)
+    }
+
+    private func remaining(_ code: PairingCode) -> String {
+        guard let end = expiry(code) else { return "valid 10 minutes" }
+        let seconds = max(0, Int(end.timeIntervalSince(now)))
+        return String(format: "valid %d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func startConnect(_ connector: String, _ status: RemoteAccessStatus) {
+        copy(connector)
+        knownClients = Set(status.clients.map(\.id))
+        connected = nil
+        code = nil
+        connecting = true
+        if let url = URL(string: "https://chatgpt.com/#settings/Connectors") { NSWorkspace.shared.open(url) }
+    }
+
+    /// While the flow is open: keep a valid code on screen and watch for a new sign-in.
+    private func watchConnect() async {
+        guard connecting else { return }
+        var lastPoll = Date.distantPast
+        while connecting && !Task.isCancelled {
+            now = Date()
+            if code == nil || (code.flatMap(expiry).map { $0.timeIntervalSince(now) < 5 } ?? false) {
+                await pair()
+            }
+            if now.timeIntervalSince(lastPoll) >= 4 {
+                lastPoll = now
+                await load()
+                if let fresh = status?.clients.first(where: { !knownClients.contains($0.id) }) {
+                    connected = fresh.name
+                    connecting = false
+                    code = nil
+                    return
+                }
+            }
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
