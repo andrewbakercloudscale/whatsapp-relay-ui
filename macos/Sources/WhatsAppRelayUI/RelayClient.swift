@@ -276,7 +276,7 @@ enum ServiceControl {
         if let host = RelayConfig.remote {
             let (code, output) = remote("restart")
             // Reconnect the tunnel too: a stale one is the usual reason for "can't reach".
-            run(["kickstart", "-k", "gui/\(getuid())/\(RelayConfig.tunnelLabel)"])
+            Task { @MainActor in AppTunnel.shared.restart() }
             return code == 0 ? nil : "Restart on \(host) failed: \(explainSSHFailure(output))"
         }
         let (code, output) = run(["kickstart", "-k", target])

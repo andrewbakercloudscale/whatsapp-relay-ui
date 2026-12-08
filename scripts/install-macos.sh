@@ -225,6 +225,8 @@ build_app() {
   <key>CFBundleVersion</key><string>${STAMP}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>WhatsApp Relay UI connects to your relay server over your home network when it is on the same network.</string>
+  <key>NSBonjourServices</key><array><string>_ssh._tcp</string></array>
   <key>WARelayDataDir</key><string>${DATA_DIR}</string>
   <key>WARelayLaunchdLabel</key><string>${LABEL}</string>
   <key>WARelayPort</key><string>${PORT}</string>
@@ -492,7 +494,11 @@ wait_for_host() {
       warn "The tunnel runs as a background job, and macOS blocks those from Desktop, Documents and Downloads."
       warn "Your ssh config for ${REMOTE} reads a file there (see tunnel.log); move it elsewhere, e.g. ~/.ssh or ~/.cloudflared."
     fi
-    die "The relay on ${REMOTE} did not answer through the tunnel; see ${DATA_DIR}/tunnel.log and: ssh ${REMOTE} $(remote_cmd logs)"
+    # The background tunnel may be held up by macOS's Local Network permission; the app runs
+    # its own tunnel when it opens, so carry on and let it connect.
+    warn "The relay on ${REMOTE} did not answer through the background tunnel yet; the app will connect it."
+    warn "If it stays down, click Grant permission in the app, or see ${DATA_DIR}/tunnel.log and: ssh ${REMOTE} $(remote_cmd logs)"
+    return 0
   fi
   die "Relay host did not answer on port ${PORT}; see ${DATA_DIR}/relay-host.log"
 }

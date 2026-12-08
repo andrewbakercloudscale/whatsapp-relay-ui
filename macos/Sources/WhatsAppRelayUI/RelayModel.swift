@@ -238,7 +238,7 @@ final class RelayModel: ObservableObject {
         let online = await NetworkProbe.online()
         if offline && online, RelayConfig.remote != nil {
             // Back online: reconnect the tunnel now rather than at its next retry.
-            Task.detached { ServiceControl.run(["kickstart", "-k", "gui/\(getuid())/\(RelayConfig.tunnelLabel)"]) }
+            AppTunnel.shared.restart()
         }
         offline = !online
     }

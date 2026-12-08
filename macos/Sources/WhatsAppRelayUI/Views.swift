@@ -79,6 +79,7 @@ struct HeaderView: View {
 /// Service-wide problems and the result of the last button press.
 struct NoticeView: View {
     @ObservedObject var model: RelayModel
+    @ObservedObject private var tunnel = AppTunnel.shared
 
     var body: some View {
         if model.serviceError != nil || (model.offline && model.hasProblem) || model.status?.blockedBy != nil || model.actionMessage != nil {
@@ -92,8 +93,19 @@ struct NoticeView: View {
                 } else if let error = model.serviceError {
                     Label(error, systemImage: "exclamationmark.octagon.fill")
                         .font(.callout).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
-                    Button { Task { await model.restartService() } } label: { Label("Start service", systemImage: "play.fill") }
-                        .buttonStyle(FilledButton(color: Theme.brand))
+                    HStack(spacing: 8) {
+                        Button { Task { await model.restartService() } } label: { Label("Start service", systemImage: "play.fill") }
+                            .buttonStyle(FilledButton(color: Theme.brand))
+                        if tunnel.suspectsLocalNetwork {
+                            Button { tunnel.requestLocalNetwork() } label: { Label("Grant permission", systemImage: "network") }
+                                .buttonStyle(FilledButton(color: Theme.blue))
+                                .help("Lets this app reach \(RelayConfig.remote ?? "the server") on your home network. Click Allow when macOS asks, or turn on WhatsApp Relay UI under Local Network in the settings page that opens.")
+                        }
+                    }
+                    if tunnel.suspectsLocalNetwork {
+                        Text("The tunnel reached the network but got no answer. macOS is probably blocking this app from your local network.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if let blocked = model.status?.blockedBy {
                     Label("The WhatsApp session is held by \(blocked), so this relay can't connect.", systemImage: "lock.fill")
@@ -477,10 +489,11 @@ struct MainWindowView: View {
                     if model.accounts.first(where: { $0.main })?.hasCreds == true {
                         AddAccountButton(action: addAccount)
                         AssistantCard(model: model)
-                        if RelayConfig.remote != nil && DemoData.scene == nil {
-                            RemoteAccessCard()
-                        }
                     }
+                }
+                // Talks to the server over ssh, not the tunnel, so it stays usable while the tunnel is down.
+                if RelayConfig.remote != nil && DemoData.scene == nil {
+                    RemoteAccessCard()
                 }
                 if !model.allEvents.isEmpty {
                     EventsCard(model: model, limit: 10)

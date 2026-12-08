@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
         model.onNeedsAttention = { [weak self] in self?.showWindow() }
         model.start()
+        if DemoData.scene == nil { AppTunnel.shared.start() }
         if CommandLine.arguments.contains("--show-window") {
             showWindow()
         }
@@ -57,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             UserDefaults.standard.set(true, forKey: key)
             model.launchAtLogin = true
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppTunnel.shared.stop()
     }
 
     /// Opening the app again (Finder, Spotlight, `open`) shows the window.
