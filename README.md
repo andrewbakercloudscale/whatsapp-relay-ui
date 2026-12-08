@@ -186,7 +186,15 @@ keep WhatsApp (and scheduled messages) going regardless, run the service on any 
 Linux server with systemd (a Raspberry Pi, a VPS, a home server) and keep using everything
 from the Mac:
 
-Paste this in Terminal on the Mac (it installs or updates the Mac side too):
+**From the app:** click the wrench at the bottom of the menu (or About → Setup and removal),
+type the server's ssh name, **Check**, then **Move**. The same panel copies the install and
+remove lines, brings the service back to the Mac, and uninstalls (keeping or deleting the
+WhatsApp data). If the server needs an ssh key or a sudo password, it offers to do that
+step in Terminal.
+
+![Setup and removal](docs/screenshots/setup.png)
+
+**From Terminal:** paste this on the Mac (it installs or updates the Mac side too):
 
 ```
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/get.sh | bash -s -- --server myserver
@@ -226,16 +234,19 @@ curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-rela
 In server mode the WhatsApp connection lives on the server, but Dot (in the ChatGPT app)
 still reaches it **through the Mac**: ChatGPT app → MCP server → ssh → server. When the Mac
 sleeps or goes offline, Dot loses WhatsApp. Remote access lets ChatGPT call the server
-directly as a custom MCP connector:
+directly as a custom MCP server. **Step-by-step guide with screenshots:
+[docs/CHATGPT.md](docs/CHATGPT.md).** In short:
 
-1. Publish the server's `127.0.0.1:47322` at an https address, for example a Cloudflare
-   tunnel route `wa-mcp.example.com → http://localhost:47322`.
-2. Turn it on: menu bar app → window → **Remote access for ChatGPT / Dot** → enter the
-   address → **Turn on** (or on the server: `whatsapp-relay remote enable https://wa-mcp.example.com`).
-3. In ChatGPT add a custom MCP connector with the **Connector URL** shown
-   (`https://wa-mcp.example.com/mcp`), authentication OAuth.
-4. ChatGPT opens a page asking for a pairing code: click **Pairing code** in the app (or
-   `whatsapp-relay remote pair` on the server) and type it in. 8 digits, 10 minutes, 5 tries.
+1. Give it an https address. With a domain on Cloudflare, the app does it: window →
+   **Remote access for ChatGPT / Dot** → hostname → **Set up with Cloudflare** (or on the
+   server: `whatsapp-relay remote cloudflare wa-mcp.example.com`). It installs cloudflared,
+   opens the Cloudflare login, creates the tunnel and DNS record, and turns remote access on.
+   Have your own https route to the server's `localhost:47322`? Use **Turn on** with it (or
+   `whatsapp-relay remote enable https://wa-mcp.example.com`).
+2. Click **Connect ChatGPT**. It copies the **Connector URL** (`https://wa-mcp.example.com/mcp`)
+   and opens ChatGPT's Plugins page: **Add → Add custom MCP server**, authentication OAuth.
+3. ChatGPT opens a page asking for a pairing code; the app shows it (or
+   `whatsapp-relay remote pair` on the server). 8 digits, 10 minutes, 5 tries.
 
 It is protected by OAuth (PKCE). Only someone who can see a pairing code can approve a
 client. Tokens last an hour and renew themselves for up to a year of use; **Sign out all**

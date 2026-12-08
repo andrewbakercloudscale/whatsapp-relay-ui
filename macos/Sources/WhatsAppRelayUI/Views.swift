@@ -409,8 +409,11 @@ struct FooterView: View {
                 .buttonStyle(PillButton(color: Theme.slate)).help("Restart the background service on \(RelayConfig.whereLabel)")
             Button { model.openLog() } label: { Image(systemName: "doc.text.magnifyingglass") }
                 .buttonStyle(PillButton(color: Theme.slate)).help("Open the service log")
+            Button { SetupWindow.show() } label: { Image(systemName: "wrench.and.screwdriver") }
+                .buttonStyle(PillButton(color: Theme.teal))
+                .help("Move the service to a server, bring it back, install lines, uninstall")
             Button { AboutWindow.show() } label: {
-                Label("About", systemImage: Updates.shared.available ? "arrow.down.circle.fill" : "info.circle")
+                Label("About", systemImage: Updates.shared.available ? "arrow.down.circle.fill" : "info.circle").fixedSize()
             }
             .buttonStyle(PillButton(color: Theme.purple))
             .help("About, updates and share with a friend")

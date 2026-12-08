@@ -266,6 +266,20 @@ export async function listRemoteClients(dir = remoteDir, now = Date.now()) {
   }));
 }
 
+/** Signs one client out (its tokens and registration); false when there was no such client. */
+export async function revokeRemoteClient(clientId, dir = remoteDir) {
+  const clients = await readJson(path.join(dir, "clients.json"), {});
+  const tokens = await readJson(path.join(dir, "tokens.json"), {});
+  let found = Boolean(clients[clientId]);
+  for (const [id, t] of Object.entries(tokens)) {
+    if (t.clientId === clientId) { delete tokens[id]; found = true; }
+  }
+  delete clients[clientId];
+  await writeJson(path.join(dir, "tokens.json"), tokens);
+  await writeJson(path.join(dir, "clients.json"), clients);
+  return found;
+}
+
 /** Signs every client out; they must pair again. */
 export async function revokeAllRemote(dir = remoteDir) {
   await fs.rm(path.join(dir, "tokens.json"), { force: true });
@@ -306,7 +320,7 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:8px;backgr
 </style></head><body><main>
 <h1>Connect ${escapeHtml(client.client_name || "an app")} to your WhatsApp</h1>
 <p><strong>${escapeHtml(host)}</strong> is asking to read and send WhatsApp messages through your relay.</p>
-<p>Enter the pairing code from the WhatsApp Relay UI menu bar app (✨ Remote access → Pairing code), or run <code>whatsapp-relay remote pair</code> on the server.</p>
+<p>Enter the pairing code shown in the WhatsApp Relay UI app (Remote access → Connect ChatGPT), or run <code>whatsapp-relay remote pair</code> on the server.</p>
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="approve">
 ${Object.entries(hidden).map(([k, v]) => `<input type="hidden" name="${k}" value="${escapeHtml(v)}">`).join("\n")}

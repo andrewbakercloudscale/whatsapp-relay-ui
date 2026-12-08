@@ -1,6 +1,8 @@
 // whatsapp-relay remote <command>: remote access for cloud assistants (ChatGPT / Dot).
 //
 //   enable <https://address>   publish the MCP service at that address (set up the proxy first)
+//   cloudflare <hostname>      set up a Cloudflare tunnel for it and enable (remote-cloudflare.sh;
+//                              routed by the whatsapp-relay command, not this file)
 //   disable                    turn it off (signed-in assistants stop working)
 //   pair                       a pairing code to approve an assistant (10 minutes, 5 tries)
 //   status                     address, connector URL and which assistants are signed in
@@ -16,6 +18,7 @@ import {
   loadRemoteConfig,
   newPairingCode,
   revokeAllRemote,
+  revokeRemoteClient,
   saveRemoteConfig
 } from "./remote-auth.mjs";
 
@@ -58,6 +61,11 @@ try {
       break;
     }
     case "signout":
+      if (arg) {
+        if (!(await revokeRemoteClient(arg))) throw new Error(`no signed in client ${arg}; see: whatsapp-relay remote status`);
+        out({ signedOut: arg }, `Signed out ${arg}; it needs a new pairing code to come back.`);
+        break;
+      }
       await revokeAllRemote();
       out({ signedOut: true }, "Every assistant is signed out; they need a new pairing code to come back.");
       break;
@@ -65,7 +73,7 @@ try {
       await status();
       break;
     default:
-      throw new Error("usage: whatsapp-relay remote enable <https://address> | disable | pair | status | signout");
+      throw new Error("usage: whatsapp-relay remote enable <https://address> | cloudflare <hostname> | disable | pair | status | signout [client id]");
   }
 } catch (error) {
   if (json) console.log(JSON.stringify({ error: error.message }));

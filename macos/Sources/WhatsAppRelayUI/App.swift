@@ -42,11 +42,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--show-about") {
             AboutWindow.show()
         }
+        if CommandLine.arguments.contains("--show-setup") {
+            SetupWindow.show()
+        }
         if CommandLine.arguments.contains("--show-add-account") {
             showAddAccount()
         }
         if CommandLine.arguments.contains("--show-menu-window") {
             showMenuWindow()
+        }
+        // `--snapshot file.png`: the frontmost window drawn to a file, for the README's screenshots
+        // (no Screen Recording permission needed), then quit.
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
+            let path = CommandLine.arguments[index + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if let view = NSApp.orderedWindows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) })?.contentView,
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+                NSApp.terminate(nil)
+            }
         }
         if DemoData.scene != nil { return }
         Updates.shared.startSchedule()

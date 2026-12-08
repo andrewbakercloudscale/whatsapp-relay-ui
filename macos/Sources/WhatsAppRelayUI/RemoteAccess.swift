@@ -39,6 +39,15 @@ struct RemoteAccessCard: View {
     @State private var now = Date()
     /// Our code stopped working because another was made (the Pi command, another Mac).
     @State private var replaced = false
+    @State private var cloudflareHost = ""
+    @State private var cloudflare = CloudflareRun()
+
+    struct CloudflareRun {
+        var running = false
+        var progress: String?
+        var failed = false
+        var login: URL?
+    }
 
     var body: some View {
         Card(title: "Remote access for ChatGPT / Dot", symbol: "globe", tint: Theme.teal) {
@@ -65,16 +74,93 @@ struct RemoteAccessCard: View {
 
     private var disabled: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("1. Publish the server's port 47322 at an https address (for example a Cloudflare tunnel route to http://localhost:47322).")
-            Text("2. Enter that address and turn it on.")
+            Text("ChatGPT needs a public https address for the server. With a domain on Cloudflare (free plan is fine), this sets it up: it installs cloudflared on the server, opens Cloudflare's login in your browser once, makes a tunnel and DNS name, and turns remote access on.")
+                .foregroundStyle(.secondary)
             HStack(spacing: 6) {
-                TextField("https://wa-mcp.example.com", text: $address).textFieldStyle(.roundedBorder)
-                Button { Task { await run("remote enable \(shellQuote(address))") } } label: { Label("Turn on", systemImage: "power") }
+                TextField("wa-mcp.yourdomain.com", text: $cloudflareHost).textFieldStyle(.roundedBorder)
+                Button { startCloudflare() } label: { Label("Set up with Cloudflare", systemImage: "cloud") }
                     .buttonStyle(FilledButton(color: Theme.teal))
-                    .disabled(busy || !address.hasPrefix("https://"))
+                    .disabled(busy || cloudflare.running || !cloudflareHost.contains("."))
+            }
+            if cloudflare.running || cloudflare.progress != nil {
+                HStack(spacing: 6) {
+                    if cloudflare.running { ProgressView().controlSize(.small) }
+                    Text(cloudflare.progress ?? "").font(.caption.monospaced())
+                        .foregroundStyle(cloudflare.failed ? Theme.red : Theme.teal).lineLimit(3)
+                }
+                if let login = cloudflare.login, cloudflare.running {
+                    Button { NSWorkspace.shared.open(login) } label: { Label("Open Cloudflare login again", systemImage: "safari") }
+                        .buttonStyle(PillButton(color: Theme.amber))
+                    Text("Pick the domain in the browser and click Authorize; this continues by itself.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            DisclosureGroup("Already have an https address for port 47322?") {
+                HStack(spacing: 6) {
+                    TextField("https://wa-mcp.example.com", text: $address).textFieldStyle(.roundedBorder)
+                    Button { Task { await run("remote enable \(shellQuote(address))") } } label: { Label("Turn on", systemImage: "power") }
+                        .buttonStyle(FilledButton(color: Theme.teal))
+                        .disabled(busy || !address.hasPrefix("https://"))
+                }
+                .padding(.top, 4)
             }
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// `whatsapp-relay remote cloudflare <host>` over ssh, read line by line: `OPEN:` is the
+    /// Cloudflare login to show in the browser, `CONNECTOR:` the finished address.
+    private func startCloudflare() {
+        guard let remote = RelayConfig.remote else { return }
+        let host = cloudflareHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudflare = CloudflareRun(running: true, progress: "Connecting to \(remote)…")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.arguments = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=30", remote,
+                             ".local/bin/whatsapp-relay remote cloudflare \(shellQuote(host)) 2>&1"]
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        var buffer = ""
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            buffer += text
+            while let newline = buffer.firstIndex(of: "\n") {
+                let line = String(buffer[..<newline]).trimmingCharacters(in: .whitespaces)
+                buffer = String(buffer[buffer.index(after: newline)...])
+                Task { @MainActor in handleCloudflareLine(line) }
+            }
+        }
+        process.terminationHandler = { finished in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in
+                cloudflare.running = false
+                if finished.terminationStatus != 0 {
+                    cloudflare.failed = true
+                    if cloudflare.progress?.hasPrefix("ERROR") != true {
+                        cloudflare.progress = "Stopped (exit \(finished.terminationStatus)). \(cloudflare.progress ?? "")"
+                    }
+                }
+                await load()
+            }
+        }
+        do { try process.run() } catch { cloudflare = CloudflareRun(progress: error.localizedDescription, failed: true) }
+    }
+
+    private func handleCloudflareLine(_ line: String) {
+        if line.hasPrefix("OPEN:"), let url = URL(string: line.dropFirst(5).trimmingCharacters(in: .whitespaces)) {
+            cloudflare.login = url
+            cloudflare.progress = "Waiting for you to authorize in Cloudflare…"
+            NSWorkspace.shared.open(url)
+        } else if line.hasPrefix("CONNECTOR:") {
+            cloudflare.progress = "Ready: \(line.dropFirst(10).trimmingCharacters(in: .whitespaces))"
+        } else if line.hasPrefix("==>") {
+            cloudflare.progress = String(line.dropFirst(4))
+        } else if line.hasPrefix("ERROR") {
+            cloudflare.progress = line
+            cloudflare.failed = true
+        }
     }
 
     @ViewBuilder
@@ -82,7 +168,7 @@ struct RemoteAccessCard: View {
         if connecting {
             connectSteps(connector)
         } else if let connected {
-            Label("\(connected) is connected. In a ChatGPT chat: + → Developer mode → WhatsApp Relay.", systemImage: "checkmark.circle.fill")
+            Label("\(connected) is connected. In a ChatGPT chat, type @WhatsApp Relay or pick it under +.", systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.semibold)).foregroundStyle(Theme.green).fixedSize(horizontal: false, vertical: true)
         } else {
             HStack(spacing: 8) {
@@ -97,9 +183,15 @@ struct RemoteAccessCard: View {
             Text("No assistant signed in yet.").font(.callout).foregroundStyle(.secondary)
         } else {
             ForEach(status.clients) { client in
-                Label("\(client.name)\(client.redirect.flatMap { URL(string: $0)?.host }.map { " · \($0)" } ?? "") is signed in",
-                      systemImage: "checkmark.seal.fill")
-                    .font(.callout).foregroundStyle(Theme.green)
+                HStack {
+                    Label("\(client.name)\(client.redirect.flatMap { URL(string: $0)?.host }.map { " · \($0)" } ?? "") is signed in",
+                          systemImage: "checkmark.seal.fill")
+                        .font(.callout).foregroundStyle(Theme.green)
+                    Spacer()
+                    Button { Task { await run("remote signout \(shellQuote(client.id))") } } label: { Text("Sign out") }
+                        .buttonStyle(PillButton(color: Theme.slate)).disabled(busy)
+                        .help("Only this assistant loses access (\(client.id)).")
+                }
             }
         }
 
@@ -115,16 +207,21 @@ struct RemoteAccessCard: View {
 
     private func connectSteps(_ connector: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("ChatGPT is open in your browser. There:").font(.callout.weight(.semibold))
-            step(1, "Settings → Apps & Connectors → Advanced: turn on Developer mode.")
-            step(2, "Apps & Connectors → Create. Name: WhatsApp Relay. Authentication: OAuth (leave client ID and secret empty).")
+            HStack {
+                Text("ChatGPT's Plugins page is open in your browser. There:").font(.callout.weight(.semibold))
+                Spacer()
+                Button { NSWorkspace.shared.open(Project.chatGPTGuide) } label: { Label("Step-by-step guide", systemImage: "book") }
+                    .buttonStyle(PillButton(color: Theme.slate)).help("The guide with screenshots, on GitHub")
+            }
+            step(1, "Add (top right) → Add custom MCP server.")
+            step(2, "Name: WhatsApp Relay. Authentication: OAuth (leave the advanced OAuth settings alone).")
             HStack(spacing: 6) {
-                step(3, "MCP server URL (already copied):")
+                step(3, "Server URL (already copied):")
                 Text(connector).font(.caption.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                 Button { copy(connector) } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
                     .buttonStyle(PillButton(color: Theme.teal)).help("Copy the connector URL")
             }
-            step(4, "Tick \"I trust this application\" → Create. A page opens asking for this code:")
+            step(4, "Tick \"I understand and want to continue\" → Create as a plugin. A page opens asking for this code:")
             HStack(spacing: 10) {
                 if let code {
                     Text("\(code.code.prefix(4)) \(code.code.suffix(4))")
@@ -183,7 +280,7 @@ struct RemoteAccessCard: View {
         code = nil
         replaced = false
         connecting = true
-        if let url = URL(string: "https://chatgpt.com/#settings/Connectors") { NSWorkspace.shared.open(url) }
+        if let url = URL(string: "https://chatgpt.com/plugins") { NSWorkspace.shared.open(url) }
     }
 
     /// While the flow is open: keep a valid code on screen and watch for a new sign-in.
@@ -262,8 +359,9 @@ struct RemoteAccessCard: View {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["error"] as? String
     }
+}
 
-    private func shellQuote(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
+/// One shell word, for commands run by bash or over ssh.
+func shellQuote(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }

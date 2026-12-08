@@ -75,13 +75,13 @@ remove_server() {
   # Root installs a system service, everyone else a user service.
   local cmd='if [ "$(id -u)" = 0 ]; then sc="systemctl"; unit=/etc/systemd/system/whatsapp-relay.service
 else sc="systemctl --user"; unit=~/.config/systemd/user/whatsapp-relay.service; fi
-$sc disable --now whatsapp-relay.service whatsapp-relay-mcp.service 2>/dev/null || true
-rm -f "$unit" "${unit%.service}-mcp.service" ~/.local/bin/whatsapp-relay
+$sc disable --now whatsapp-relay.service whatsapp-relay-mcp.service whatsapp-relay-cloudflared.service 2>/dev/null || true
+rm -f "$unit" "${unit%.service}-mcp.service" "${unit%.service}-cloudflared.service" ~/.cloudflared/whatsapp-relay.yml ~/.local/bin/whatsapp-relay
 $sc daemon-reload 2>/dev/null || true
 rm -rf ~/.local/share/whatsapp-relay-ui'
   if [[ "${purge}" == 1 ]]; then cmd+=$'\nrm -rf ~/.local/share/whatsapp-relay-data'; fi
   remote_ssh "${host}" "${cmd}" \
-    || warn "Could not reach ${host}. On the server run: systemctl --user disable --now whatsapp-relay whatsapp-relay-mcp; rm -rf ~/.local/share/whatsapp-relay-ui ~/.local/bin/whatsapp-relay ~/.config/systemd/user/whatsapp-relay*.service"
+    || warn "Could not reach ${host}. On the server run: systemctl --user disable --now whatsapp-relay whatsapp-relay-mcp whatsapp-relay-cloudflared; rm -rf ~/.local/share/whatsapp-relay-ui ~/.local/bin/whatsapp-relay ~/.config/systemd/user/whatsapp-relay*.service"
   if [[ "${purge}" != 1 ]]; then log "Kept the server's WhatsApp session in ~/.local/share/whatsapp-relay-data on ${host}"; fi
 }
 

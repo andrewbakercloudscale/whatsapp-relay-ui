@@ -168,10 +168,12 @@ case "\${1:-status}" in
   enable)   exec ${SYSTEMCTL} enable --now ${UNIT} ;;
   datadir)  echo "${DATA_DIR}" ;;
   log)      exec tail -n "\${2:-300}" "${DATA_DIR}/relay-host.log" ;;
-  remote)   shift; "${NODE}" "\${scripts}/remote-cli.mjs" "\$@" || exit \$?
+  remote)   shift
+            if [[ "\${1:-}" == cloudflare ]]; then shift; exec bash "${DEST}/scripts/remote-cloudflare.sh" "\$@"; fi
+            "${NODE}" "\${scripts}/remote-cli.mjs" "\$@" || exit \$?
             case "\${1:-}" in enable|disable|signout) ${SYSTEMCTL} restart ${MCP_UNIT} ;; esac ;;
   update)   exec bash "${DEST}/scripts/install-server.sh" --no-link ;;
-  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | datadir | mcp | remote enable <url>|disable|pair|status|signout" >&2; exit 2 ;;
+  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | datadir | mcp | remote enable <url>|cloudflare <host>|disable|pair|status|signout" >&2; exit 2 ;;
 esac
 BIN_EOF
   chmod 755 "${BIN}"

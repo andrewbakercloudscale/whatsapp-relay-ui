@@ -8,7 +8,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { createApp } from "./mcp-http.mjs";
-import { RemoteAuthProvider, activePairing, checkPairingCode, listRemoteClients, newPairingCode } from "./remote-auth.mjs";
+import { RemoteAuthProvider, activePairing, checkPairingCode, listRemoteClients, newPairingCode, revokeRemoteClient } from "./remote-auth.mjs";
 
 function fakeServer() {
   const server = new McpServer({ name: "t", version: "1" });
@@ -138,6 +138,24 @@ test("active pairing: reports the live code's expiry, a newer code replaces it, 
     assert.equal((await activePairing(dir)).attemptsLeft, 4);
     assert.equal((await checkPairingCode(second.code, dir)).ok, true);
     assert.equal(await activePairing(dir), null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("sign out one client: its tokens and registration go, the others stay", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "revoke-"));
+  try {
+    const later = Date.now() + 3600_000 * 24 * 365;
+    await fs.writeFile(path.join(dir, "clients.json"), JSON.stringify({
+      a: { client_id: "a", client_name: "ChatGPT" }, b: { client_id: "b", client_name: "Test" }
+    }));
+    await fs.writeFile(path.join(dir, "tokens.json"), JSON.stringify({
+      t1: { clientId: "a", issuedAt: 1, refreshExpiresAt: later }, t2: { clientId: "b", issuedAt: 2, refreshExpiresAt: later }
+    }));
+    assert.equal(await revokeRemoteClient("b", dir), true);
+    assert.deepEqual((await listRemoteClients(dir)).map((c) => c.id), ["a"]);
+    assert.equal(await revokeRemoteClient("nope", dir), false);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

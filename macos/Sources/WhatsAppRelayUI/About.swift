@@ -85,6 +85,7 @@ struct AboutView: View {
             VStack(alignment: .leading, spacing: 14) {
                 hero
                 updatesCard
+                SetupCard()
                 author
                 project
                 details
