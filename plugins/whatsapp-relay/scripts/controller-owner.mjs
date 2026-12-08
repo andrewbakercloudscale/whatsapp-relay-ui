@@ -1,4 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -21,6 +24,52 @@ function isPidRunning(pid) {
   }
 }
 
+// When this machine last booted. A claim written before then belongs to a
+// process that no longer exists, even if its pid now names something else.
+function bootTimeMs(now = Date.now()) {
+  return now - os.uptime() * 1000;
+}
+
+// The pid's command line, or null when it cannot be read.
+function commandOf(pid) {
+  try {
+    if (process.platform === "linux") {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+    }
+    return execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2000
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Is the owner recorded in the file still the process that wrote it?
+ * After a reboot or crash the pid is often reused by an unrelated program
+ * (on a Pi, pipewire took the relay's old pid), which kill(pid, 0) alone
+ * cannot tell apart from a live relay.
+ */
+export function isOwnerAlive(owner, { now = Date.now(), bootTime = bootTimeMs(now), command = commandOf } = {}) {
+  if (!isPidRunning(owner?.pid)) {
+    return false;
+  }
+  if (owner.pid === process.pid) {
+    return true;
+  }
+  const started = Date.parse(owner.startedAt ?? "");
+  // 60s of slack: uptime and the clock are read at different moments.
+  if (Number.isFinite(started) && started < bootTime - 60_000) {
+    return false;
+  }
+  const cmd = command(owner.pid);
+  if (cmd !== null && !/node|bun|deno/i.test(cmd)) {
+    return false;
+  }
+  return true;
+}
+
 async function readControllerOwner(filePath = globalControllerOwnerFile) {
   try {
     return JSON.parse(await fs.readFile(filePath, "utf8"));
@@ -38,7 +87,7 @@ export async function getGlobalControllerOwner(filePath = globalControllerOwnerF
     return null;
   }
 
-  if (!isPidRunning(owner.pid)) {
+  if (!isOwnerAlive(owner)) {
     await fs.rm(filePath, { force: true }).catch(() => {});
     return null;
   }
@@ -112,7 +161,7 @@ export async function releaseGlobalControllerOwner(
     return false;
   }
 
-  if (owner.pid !== pid && isPidRunning(owner.pid)) {
+  if (owner.pid !== pid && isOwnerAlive(owner)) {
     return false;
   }
 

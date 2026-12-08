@@ -95,3 +95,22 @@ test("releaseGlobalControllerOwner only removes the lock for the owner pid", asy
     assert.equal(await getGlobalControllerOwner(ownerFile), null);
   });
 });
+
+test("isOwnerAlive: a claim from before the last boot is stale even if its pid is reused", async () => {
+  const { isOwnerAlive } = await import("./controller-owner.mjs");
+  const now = Date.parse("2026-12-08T13:30:00Z");
+  const bootTime = Date.parse("2026-12-08T13:29:00Z");
+  const pid = process.ppid; // alive, and not this process
+  const node = () => "/usr/bin/node relay-host.mjs";
+  assert.equal(isOwnerAlive({ pid, startedAt: "2026-12-08T11:52:38Z" }, { now, bootTime, command: node }), false);
+  assert.equal(isOwnerAlive({ pid, startedAt: "2026-12-08T13:29:40Z" }, { now, bootTime, command: node }), true);
+});
+
+test("isOwnerAlive: a live pid that is not a node process is stale", async () => {
+  const { isOwnerAlive } = await import("./controller-owner.mjs");
+  const opts = { now: Date.now(), bootTime: 0 };
+  const pid = process.ppid;
+  assert.equal(isOwnerAlive({ pid }, { ...opts, command: () => "/usr/bin/pipewire -c filter-chain.conf" }), false);
+  assert.equal(isOwnerAlive({ pid }, { ...opts, command: () => null }), true);
+  assert.equal(isOwnerAlive({ pid: 999_999 }, { ...opts, command: () => "node" }), false);
+});
