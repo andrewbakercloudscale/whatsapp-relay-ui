@@ -320,6 +320,10 @@ func confirmAlert(_ title: String, _ text: String, _ button: String) -> Bool {
 struct SetupWizard: View {
     @ObservedObject var model: RelayModel
     @State var step: Step = .whatsapp
+    @State private var contentHeight: CGFloat = 300
+
+    /// The window fits each step; only a step taller than the screen scrolls.
+    private var maxContentHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 900) - 240 }
 
     enum Step: Int, CaseIterable {
         case whatsapp, location, replies, chatgpt, done
@@ -355,11 +359,16 @@ struct SetupWizard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+                })
             }
+            .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
+            .frame(height: min(max(contentHeight, 180), maxContentHeight))
             Divider()
             navigation.padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 600, height: 640)
+        .frame(width: 600)
     }
 
     private var stepper: some View {
@@ -516,7 +525,9 @@ enum SetupWindow {
             panel.close()
         }
         window?.close()
-        let w = NSWindow(contentViewController: NSHostingController(rootView: SetupWizard(model: model, step: step)))
+        let hosting = NSHostingController(rootView: SetupWizard(model: model, step: step))
+        hosting.sizingOptions = [.preferredContentSize]
+        let w = NSWindow(contentViewController: hosting)
         w.title = "WhatsApp Relay Setup"
         w.styleMask = [.titled, .closable, .miniaturizable]
         w.isReleasedWhenClosed = false
