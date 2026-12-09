@@ -173,7 +173,8 @@ case "\${1:-status}" in
             "${NODE}" "\${scripts}/remote-cli.mjs" "\$@" || exit \$?
             case "\${1:-}" in enable|disable|signout) ${SYSTEMCTL} restart ${MCP_UNIT} ;; esac ;;
   update)   exec bash "${DEST}/scripts/install-server.sh" --no-link ;;
-  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | datadir | mcp | remote enable <url>|cloudflare <host>|disable|pair|status|signout" >&2; exit 2 ;;
+  uninstall) shift; exec bash "${DEST}/scripts/uninstall.sh" "\$@" ;;
+  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | uninstall [--purge] | datadir | mcp | remote enable <url>|cloudflare <host>|disable|pair|status|signout" >&2; exit 2 ;;
 esac
 BIN_EOF
   chmod 755 "${BIN}"

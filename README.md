@@ -186,13 +186,13 @@ keep WhatsApp (and scheduled messages) going regardless, run the service on any 
 Linux server with systemd (a Raspberry Pi, a VPS, a home server) and keep using everything
 from the Mac:
 
-**From the app:** click the wrench at the bottom of the menu (or About → Setup and removal),
-type the server's ssh name, **Check**, then **Move**. The same panel copies the install and
-remove lines, brings the service back to the Mac, and uninstalls (keeping or deleting the
-WhatsApp data). If the server needs an ssh key or a sudo password, it offers to do that
-step in Terminal.
+**From the app:** click **Set up** in the menu (or the wrench at the bottom). A wizard walks
+through five steps: WhatsApp (link numbers), **Where it runs** (type the server's ssh name,
+**Check**, then **Move**), assistant replies, ChatGPT (remote access) and Done (install and
+remove lines to copy, **Uninstall…**). If the server needs an ssh key or a sudo password, it
+offers to do that step in Terminal.
 
-![Setup and removal](docs/screenshots/setup.png)
+![Setup wizard, step 2](docs/screenshots/setup.png)
 
 **From Terminal:** paste this on the Mac (it installs or updates the Mac side too):
 
@@ -227,6 +227,16 @@ to the Mac, with the server's session, paste the same line with `--local` in pla
 
 ```
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/install-server.sh | bash
+```
+
+To remove a server install, on the server run `whatsapp-relay uninstall` (or the line below,
+which also works when the command is gone). It stops and removes the relay, remote MCP and
+Cloudflare tunnel services, the command and the code, and keeps the WhatsApp session;
+`--purge` also unlinks WhatsApp and deletes its data. From a Mac in server mode, the Mac's
+uninstall removes the server side too.
+
+```
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/uninstall.sh | bash
 ```
 
 ### Remote access: ChatGPT / Dot without the Mac

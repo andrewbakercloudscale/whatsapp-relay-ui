@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Removes WhatsApp Relay UI from this Mac (and from the server, in server mode):
+# Removes WhatsApp Relay UI from this Mac (and from the server, in server mode), or, run
+# on a Linux server, the server install (services, Cloudflare tunnel service, command, code):
 #
 #     curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/uninstall.sh | bash
 #
@@ -27,13 +28,16 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<USAGE
-Removes WhatsApp Relay UI: service, server service (in server mode), menu bar app, checkout,
-and its registration with Codex (and so the ChatGPT app), Claude Code and Claude Desktop.
+On a Mac: removes the service, the server service (in server mode), the menu bar app, the
+checkout and its registration with Codex (and so the ChatGPT app), Claude Code and Claude Desktop.
+On a Linux server: removes the services (relay, remote MCP, Cloudflare tunnel), the
+whatsapp-relay command and the checkout.
 
 usage: uninstall.sh [--purge] [--yes]
 
   --purge   also unlink WhatsApp and delete the session and message cache
-            (${DATA_DIR}, and the server's data in server mode); asks first unless --yes
+            (the Mac's data folder, and the server's ~/.local/share/whatsapp-relay-data);
+            asks first unless --yes
   --yes     do not ask before --purge
 USAGE
 }
@@ -69,29 +73,52 @@ unlink_accounts() {
   done
 }
 
-remove_server() {
-  local host="$1" purge="$2"
-  log "Removing the relay service from ${host}"
-  # Root installs a system service, everyone else a user service.
+# Shell run on the server (over ssh from the Mac, or directly on a server on its own):
+# the services, their units, the Cloudflare tunnel service and config, the command and the
+# checkout; with purge 1 the WhatsApp data too. The tunnel and DNS record in Cloudflare stay.
+server_cleanup() {
   local cmd='if [ "$(id -u)" = 0 ]; then sc="systemctl"; unit=/etc/systemd/system/whatsapp-relay.service
-else sc="systemctl --user"; unit=~/.config/systemd/user/whatsapp-relay.service; fi
+else sc="systemctl --user"; unit=~/.config/systemd/user/whatsapp-relay.service
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; fi
 $sc disable --now whatsapp-relay.service whatsapp-relay-mcp.service whatsapp-relay-cloudflared.service 2>/dev/null || true
 rm -f "$unit" "${unit%.service}-mcp.service" "${unit%.service}-cloudflared.service" ~/.cloudflared/whatsapp-relay.yml ~/.local/bin/whatsapp-relay
 $sc daemon-reload 2>/dev/null || true
-rm -rf ~/.local/share/whatsapp-relay-ui'
-  if [[ "${purge}" == 1 ]]; then cmd+=$'\nrm -rf ~/.local/share/whatsapp-relay-data'; fi
-  remote_ssh "${host}" "${cmd}" \
-    || warn "Could not reach ${host}. On the server run: systemctl --user disable --now whatsapp-relay whatsapp-relay-mcp whatsapp-relay-cloudflared; rm -rf ~/.local/share/whatsapp-relay-ui ~/.local/bin/whatsapp-relay ~/.config/systemd/user/whatsapp-relay*.service"
-  if [[ "${purge}" != 1 ]]; then log "Kept the server's WhatsApp session in ~/.local/share/whatsapp-relay-data on ${host}"; fi
+rm -rf ~/.local/share/whatsapp-relay-ui
+echo "==> Removed the whatsapp-relay services, the command and the checkout"
+if [ -f ~/.cloudflared/cert.pem ] && command -v cloudflared >/dev/null; then
+  echo "==> The Cloudflare tunnel \"whatsapp-relay\" and its DNS record are still in Cloudflare: cloudflared tunnel delete -f whatsapp-relay, then delete the DNS record in the dashboard"
+fi'
+  if [[ "$1" == 1 ]]; then cmd+=$'\nrm -rf ~/.local/share/whatsapp-relay-data; echo "==> Deleted ~/.local/share/whatsapp-relay-data"'
+  else cmd+=$'\necho "==> Kept the WhatsApp session in ~/.local/share/whatsapp-relay-data (reinstall needs no QR; --purge deletes it)"'; fi
+  printf '%s' "${cmd}"
 }
 
-remove_agents() {
-  local label
-  for label in "${TUNNEL_LABEL}" "${LABEL}"; do
-    launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
-    rm -f "${AGENTS}/${label}.plist"
-  done
-  log "Stopped the service and removed its LaunchAgents"
+remove_server() {
+  local host="$1" purge="$2"
+  log "Removing the relay service from ${host}"
+  remote_ssh "${host}" "$(server_cleanup "${purge}")" \
+    || warn "Could not reach ${host}. On the server run: curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/whatsapp-relay-ui/main/scripts/uninstall.sh | bash"
+}
+
+# A Linux server on its own (installed with install-server.sh): unlink if purging, then clean up.
+uninstall_linux() {
+  local purge="$1" data="${WA_RELAY_DATA_DIR:-${HOME}/.local/share/whatsapp-relay-data}" token ids id
+  if (( purge )); then
+    token="$(cat "${data}/relay-host.token" 2>/dev/null || true)"
+    ids=""
+    if [[ -n "${token}" ]] && command -v node >/dev/null; then
+      ids="$(curl -fsS -m 10 -H "Authorization: Bearer ${token}" "http://127.0.0.1:${PORT}/v1/status" 2>/dev/null \
+        | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{for(const a of JSON.parse(s).accounts??[])if(a.hasCreds)console.log(a.id)}catch{}})' || true)"
+    fi
+    [[ -n "${ids}" ]] || warn "No linked accounts answered; if the device is still on your phone, remove it in Settings → Linked Devices."
+    for id in ${ids}; do
+      log "Unlinking WhatsApp account ${id}"
+      curl -fsS -m 30 -X POST -H "Authorization: Bearer ${token}" "http://127.0.0.1:${PORT}/v1/accounts/${id}/disconnect" >/dev/null \
+        || warn "Could not unlink ${id}; remove it on your phone (Settings → Linked Devices)."
+    done
+  fi
+  bash -c "$(server_cleanup "${purge}")"
+  log "Done. On the Mac, if it used this server: Set up → Done → Uninstall, or run this script there."
 }
 
 remove_app() {
@@ -156,14 +183,13 @@ main() {
       *) usage >&2; die "unknown option ${arg}" ;;
     esac
   done
-  [[ "$(uname -s)" == "Darwin" ]] || die "this removes the Mac install; on a Linux server on its own see the README"
-
   if (( purge && !yes )); then
     [[ -r /dev/tty ]] || die "--purge deletes your WhatsApp session; add --yes to confirm"
     local answer
     read -r -p "Unlink WhatsApp and delete the session and message cache? [y/N] " answer </dev/tty
     [[ "${answer}" =~ ^[Yy] ]] || die "nothing removed"
   fi
+  if [[ "$(uname -s)" != "Darwin" ]]; then uninstall_linux "${purge}"; return; fi
 
   local node remote=""
   node="$(find_node || true)"

@@ -27,11 +27,13 @@ struct MenuBarLabel: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    static private(set) weak var shared: AppDelegate?
     let model = RelayModel()
     private var window: NSWindow?
     private var addWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppDelegate.shared = self
         NSApp.setActivationPolicy(.accessory)
         model.onNeedsAttention = { [weak self] in self?.showWindow() }
         model.start()
@@ -43,7 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             AboutWindow.show()
         }
         if CommandLine.arguments.contains("--show-setup") {
-            SetupWindow.show()
+            // `--setup-step 2`: open the wizard at that step (0 based), for screenshots.
+            let step = CommandLine.arguments.firstIndex(of: "--setup-step")
+                .flatMap { $0 + 1 < CommandLine.arguments.count ? Int(CommandLine.arguments[$0 + 1]) : nil }
+                .flatMap(SetupWizard.Step.init(rawValue:)) ?? .whatsapp
+            SetupWindow.show(at: step)
         }
         if CommandLine.arguments.contains("--show-add-account") {
             showAddAccount()

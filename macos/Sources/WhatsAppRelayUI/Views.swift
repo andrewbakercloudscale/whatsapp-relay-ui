@@ -411,7 +411,7 @@ struct FooterView: View {
                 .buttonStyle(PillButton(color: Theme.slate)).help("Open the service log")
             Button { SetupWindow.show() } label: { Image(systemName: "wrench.and.screwdriver") }
                 .buttonStyle(PillButton(color: Theme.teal))
-                .help("Move the service to a server, bring it back, install lines, uninstall")
+                .help("Setup wizard: WhatsApp, where it runs, assistant replies, ChatGPT, install and uninstall")
             Button { AboutWindow.show() } label: {
                 Label("About", systemImage: Updates.shared.available ? "arrow.down.circle.fill" : "info.circle").fixedSize()
             }
@@ -445,16 +445,14 @@ struct MenuContent: View {
                 }
                 if model.accounts.first(where: { $0.main })?.hasCreds == true {
                     AddAccountButton(action: addAccount)
-                    Button(action: openWindow) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles").foregroundStyle(Theme.purple)
-                            Text(model.assistantSummary ?? "Assistant replies").font(.callout).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("Set up").font(.callout.weight(.semibold)).foregroundStyle(Theme.purple)
-                        }
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles").foregroundStyle(Theme.purple)
+                        Text(model.assistantSummary ?? "Assistant replies").font(.callout).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button { SetupWindow.show() } label: { Label("Set up", systemImage: "wand.and.stars").fixedSize() }
+                            .buttonStyle(FilledButton(color: Theme.purple))
+                            .help("Setup wizard: WhatsApp, where it runs, assistant replies, ChatGPT")
                     }
-                    .buttonStyle(.plain)
-                    .help("Which number Dot, Codex and Claude reply from, and their signature")
                     .task { if model.assistant == nil { await model.loadAssistant() } }
                 }
             }

@@ -8,8 +8,8 @@ Example names are used throughout: `wa-mcp.example.com` stands for your own addr
 ## What you need
 
 - The relay in **server mode** on an always-on Linux server (Raspberry Pi, VPS, home server).
-  In the menu bar app: wrench button (bottom of the menu) → **Setup** → enter the server's
-  ssh name → **Check** → **Move**. Or see [server mode](../README.md#optional-server-mode-run-it-on-a-linux-server).
+  In the menu bar app: **Set up** → step 2 **Where it runs** → enter the server's ssh
+  name → **Check** → **Move**. Or see [server mode](../README.md#optional-server-mode-run-it-on-a-linux-server).
 - An **https address** that reaches the server. The easiest is a domain on a (free)
   Cloudflare account; step 1 sets the rest up for you.
 - A ChatGPT plan that allows custom MCP servers (plugins).
@@ -106,7 +106,7 @@ rules set in the app (which number, signature).
 - In ChatGPT: Plugins → the plugin's **…** → **Uninstall**.
 - The Cloudflare tunnel: `whatsapp-relay remote cloudflare --remove`, then delete the tunnel
   and DNS record in the Cloudflare dashboard if you no longer want them.
-- Everything: wrench → Setup → **Uninstall…**.
+- Everything: **Set up** → Done → **Uninstall…** (on a server on its own: `whatsapp-relay uninstall`).
 
 ## Troubleshooting
 
