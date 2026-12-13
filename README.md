@@ -145,7 +145,7 @@ book club on my Work WhatsApp that I'm running late"). The tools:
 |---|---|
 | `whatsapp_list_accounts` | Linked accounts and their status. |
 | `whatsapp_list_chats`, `whatsapp_read_messages` | Recent chats and messages from the cache. |
-| `whatsapp_send_message` | Send a text to a chat, or to any number in international format (`phone: "+27 82 123 4567"`, a new chat; checked to be on WhatsApp first). Add `sendAt` or `delayMinutes` to send later. |
+| `whatsapp_send_message` | Send a text to a chat, or to any number in international format (`phone: "+27 82 123 4567"`, a new chat; checked to be on WhatsApp first). Add `sendAt` or `delayMinutes` to send later. Add `attachment` to send a file (below). |
 | `whatsapp_list_scheduled`, `whatsapp_cancel_scheduled` | Messages waiting to go out, and cancelling one. |
 | `whatsapp_auth_status`, `whatsapp_start_auth` | Status, or a QR code in the chat to link. |
 | `whatsapp_add_account` | Link another number; returns its QR code. |
@@ -158,6 +158,23 @@ Nothing here drives the WhatsApp app or the screen: sending, new chats and sched
 messages all go through the service, so they work while the Mac is locked. Scheduled
 messages wait in the service's outbox and go out on time; if the account is offline then,
 they go when it reconnects.
+
+### Attachments
+
+`whatsapp_send_message` sends a file when given `attachment`, with `text` as its caption:
+
+| Field | |
+|---|---|
+| `path` | An absolute path to a file on your computer. In server mode the Mac sends the file's bytes over ssh, so a Mac path still works. Not offered to remote (ChatGPT) clients. |
+| `url` | A public http(s) link the relay downloads. Private and local addresses (your LAN, the relay's own API) are refused, including after a redirect. |
+| `base64` | The file's bytes, or a `data:` URL. This is how ChatGPT / Dot sends a file it made. |
+| `fileName`, `mimeType` | Optional; guessed from the link or the name. |
+| `asDocument` | Send a photo or video as a file, at full quality. |
+
+JPEG, PNG, WebP and GIF show as photos, MP4 and MOV as videos, audio as audio, and anything
+else (PDF, Word, Excel, zip...) as a document. The limit is 64 MB. Scheduled attachments are
+kept beside the outbox (`controller-outbox.media/`) until they send or are cancelled. The
+signature is added to the caption; audio has no caption, so the text follows it as a message.
 
 ## Assistant replies: which number, and a signature
 

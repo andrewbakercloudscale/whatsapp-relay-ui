@@ -30,6 +30,7 @@ import {
 } from "./controller-owner.mjs";
 import { drainControllerCommands } from "./controller-outbox.mjs";
 import { applySignature, loadAssistantSettings, saveAssistantSettings } from "./assistant-settings.mjs";
+import { captionWithSignature, readStaged, removeStaged, sendMedia } from "./attachments.mjs";
 import {
   dataDir,
   ensureRuntimeDirs,
@@ -385,9 +386,10 @@ class Account {
               code: "ERR_CONTROLLER_COMMAND_INVALID"
             });
           }
-          const { chatId, text } = command.payload ?? {};
-          if (!chatId || typeof text !== "string" || !text.trim()) {
-            throw Object.assign(new Error("send_message needs chatId and text."), {
+          const { chatId, text, media } = command.payload ?? {};
+          const hasText = typeof text === "string" && text.trim();
+          if (!chatId || (!hasText && !media?.file)) {
+            throw Object.assign(new Error("send_message needs chatId and text or an attachment."), {
               code: "ERR_CONTROLLER_COMMAND_INVALID"
             });
           }
@@ -396,12 +398,21 @@ class Account {
           const mine = settings.accounts[this.id];
           if (mine && !mine.allowSend) {
             recordEvent("send_refused", `${this.label} is not allowed to send for the assistant`, this);
+            await removeStaged(media, this.paths.outboxDir);
             throw Object.assign(new Error(`The assistant may not send from ${this.label}.`), {
               code: "ERR_CONTROLLER_COMMAND_INVALID"
             });
           }
           const socket = await this.runtime.ensureConnected(10_000);
           const target = await resolveTargetFor(this, socket, chatId);
+          if (media?.file) {
+            const buffer = await readStaged(media, this.paths.outboxDir);
+            const caption = captionWithSignature(text, mine?.signature, applySignature);
+            await sendMedia(socket, target, media, buffer, caption);
+            await removeStaged(media, this.paths.outboxDir);
+            recordEvent("sent", `${target} (${media.kind}: ${media.fileName})`, this);
+            return;
+          }
           await socket.sendMessage(target, { text: applySignature(text, mine?.signature) });
           recordEvent("sent", target, this);
         },

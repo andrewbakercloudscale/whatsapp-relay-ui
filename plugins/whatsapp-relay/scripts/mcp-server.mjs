@@ -27,6 +27,14 @@ import { readRelayHost, relayHostRequest, renderQrText } from "./relay-host-clie
 import { listAccounts, phoneDigits, resolveAccount } from "./accounts.mjs";
 import { SAME_NUMBER, applySignature, chooseSendAccount, loadAssistantSettings } from "./assistant-settings.mjs";
 import { credsFile, storeFile } from "./paths.mjs";
+import {
+  MAX_ATTACHMENT_BYTES,
+  captionWithSignature,
+  loadAttachment,
+  removeStaged,
+  sendMedia,
+  stageAttachment
+} from "./attachments.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
 import { WhatsAppStore } from "./store.mjs";
 import { normalizeTtsProvider } from "./voice-replier.mjs";
@@ -280,7 +288,7 @@ function resolveChatOrError({ chatId, chatName }, store = runtime.store) {
 }
 
 /** A server with every WhatsApp tool. stdio uses one; the remote (HTTP) service makes one per request. */
-export function createMcpServer() {
+export function createMcpServer({ remote = false } = {}) {
 const server = new McpServer({
   name: "whatsapp-relay",
   version: "0.2.0"
@@ -797,38 +805,61 @@ async function routeSend({ chatId, chatName, phone, account }) {
 server.tool(
   "whatsapp_send_message",
   [
-    "Send a text message on WhatsApp.",
+    "Send a text message on WhatsApp, or a file (photo, video, audio, PDF or any document) with an optional caption.",
     "To an existing chat: chatId or chatName. To anyone else: phone in international format (e.g. +27 82 123 4567), which starts a new chat; no app or screen needed.",
     "To send later: sendAt (ISO 8601 with offset, e.g. 2026-05-01T19:30:00+02:00) or delayMinutes. Scheduled messages wait in the relay service and go out on time even if the computer that asked is asleep or locked.",
     "See whatsapp_list_scheduled and whatsapp_cancel_scheduled.",
+    `To attach a file give attachment with one of: url (a public http(s) link the relay downloads)${remote ? "" : ", path (an absolute path to a file on this computer)"} or base64 (a data: URL works too). Photos and videos show inline, anything else arrives as a document; asDocument sends a photo as a file at full quality. Up to ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB. text becomes the caption.`,
     "Which number sends follows the owner's assistant settings in WhatsApp Relay (see whatsapp_list_accounts): by default the number the chat is on, or always one set number; some numbers may be off limits, and a signature may be added. The result says which number sent."
   ].join(" "),
   {
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
     phone: z.string().min(1).optional().describe("Phone number in international format, for a chat that does not exist yet."),
-    text: z.string().min(1).max(4000),
+    text: z.string().max(4000).optional().describe("The message, or the caption when there is an attachment."),
+    attachment: z
+      .object({
+        ...(remote ? {} : { path: z.string().min(1).optional().describe("Absolute path to a file on this computer.") }),
+        url: z.string().min(1).optional().describe("A public http(s) link to the file."),
+        base64: z.string().min(1).optional().describe("The file's bytes in base64, or a data: URL."),
+        fileName: z.string().min(1).max(200).optional().describe("The name the recipient sees, e.g. invoice.pdf."),
+        mimeType: z.string().min(1).max(200).optional().describe("e.g. image/jpeg or application/pdf; guessed from the name when left out."),
+        asDocument: z.boolean().optional().describe("Send a photo or video as a file instead of inline.")
+      })
+      .optional()
+      .describe("A file to send, with text as its caption."),
     sendAt: z.string().min(1).optional().describe("When to send, ISO 8601 with a UTC offset. Omit to send now."),
     delayMinutes: z.number().positive().optional().describe("Send this many minutes from now."),
     account: ACCOUNT_PARAM
   },
-  async ({ chatId, chatName, phone, text, sendAt, delayMinutes, account }) => {
+  async ({ chatId, chatName, phone, text, attachment, sendAt, delayMinutes, account }) => {
+    let staged = null;
+    let stagedIn = null;
     try {
       if (!chatId && !chatName && !phone) throw new Error("Give chatId, chatName or phone.");
+      if (!text?.trim() && !attachment) throw new Error("Give text, an attachment, or both.");
       const { context, chat, isNew, verified, reason, signature } = await routeSend({ chatId, chatName, phone, account });
       const due = resolveSendTime({ sendAt, delayMinutes });
       const { bridgeState } = context;
       const from = (context.multi ? ` from ${context.account.label}` : "") + (reason ? ` (${reason})` : "");
       const fresh = isNew ? ` (new chat${verified ? ", number is on WhatsApp" : ", number not checked yet"})` : "";
+      // Read the file now, so a bad link or path fails here rather than at send time.
+      const file = attachment ? await loadAttachment(attachment, { allowPath: !remote }) : null;
+      const what = file ? `${file.kind} ${file.fileName} (${Math.ceil(file.buffer.length / 1024)} KB)` : "message";
 
       if (bridgeState.ownsLiveSession) {
+        if (file) {
+          stagedIn = context.account.paths.outboxDir;
+          staged = await stageAttachment(file, stagedIn);
+        }
         const command = await enqueueControllerCommand(
           {
             type: "send_message",
             payload: {
               chatId: chat.id,
               chatName: chat.displayName,
-              text
+              text: text ?? "",
+              ...(staged ? { media: staged } : {})
             }
           },
           { outboxDir: context.account.paths.outboxDir, notBefore: due }
@@ -839,13 +870,14 @@ server.tool(
           hostStatus && hostStatus !== "connected"
             ? ` WARNING: this account is ${hostStatus}; the message will send once it reconnects.`
             : "";
+        staged = null; // the queued command owns the file now
         if (due) {
           return textResult(
-            `Scheduled message${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
+            `Scheduled ${what}${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
           );
         }
         return textResult(
-          `Queued message${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`
+          `Queued ${what}${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`
         );
       }
 
@@ -854,9 +886,14 @@ server.tool(
       }
       const socket = await runtime.ensureConnected();
       // Through the relay host the host adds the signature; here nothing else will.
-      await socket.sendMessage(chat.id, { text: applySignature(text, signature) });
-      return textResult(`Sent message to ${chat.displayName} (${chat.id})${fresh}.`);
+      if (file) {
+        await sendMedia(socket, chat.id, file, file.buffer, captionWithSignature(text, signature, applySignature));
+      } else {
+        await socket.sendMessage(chat.id, { text: applySignature(text, signature) });
+      }
+      return textResult(`Sent ${what} to ${chat.displayName} (${chat.id})${fresh}.`);
     } catch (error) {
+      if (staged) await removeStaged(staged, stagedIn);
       return textResult(error.message, { isError: true });
     }
   }
@@ -876,8 +913,9 @@ server.tool(
       return textResult(
         withAccount(context, [
           ...scheduled.map((command) => {
-            const { chatId, chatName, text } = command.payload ?? {};
-            const preview = String(text ?? "").replace(/\s+/g, " ").slice(0, 80);
+            const { chatId, chatName, text, media } = command.payload ?? {};
+            const preview =
+              (media ? `[${media.kind}: ${media.fileName}] ` : "") + String(text ?? "").replace(/\s+/g, " ").slice(0, 80);
             return `- ${describeDue(new Date(command.notBefore))} to ${chatName ?? chatId} (${chatId}): "${preview}" id: ${command.id}`;
           })
         ]).join("\n")
@@ -895,7 +933,10 @@ server.tool(
   async ({ id, account }) => {
     try {
       const context = await accountContext(account);
-      const removed = await cancelCommand(id, { outboxDir: context.account.paths.outboxDir });
+      const { outboxDir } = context.account.paths;
+      const queued = (await listScheduledCommands({ outboxDir })).find((command) => command.id === id);
+      const removed = await cancelCommand(id, { outboxDir });
+      if (removed) await removeStaged(queued?.payload?.media, outboxDir);
       return removed
         ? textResult(`Cancelled scheduled message ${id}.`)
         : textResult(`No scheduled message ${id}: it has already been sent or cancelled.`, { isError: true });

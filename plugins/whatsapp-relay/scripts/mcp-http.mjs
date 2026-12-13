@@ -79,7 +79,7 @@ export function createApp({ publicUrl, provider = new RemoteAuthProvider(), crea
 
   // Stateless: a fresh server and transport per request, so restarts and several
   // assistants never trip over a stale session.
-  app.post("/mcp", bearer, express.json({ limit: "4mb" }), async (req, res) => {
+  app.post("/mcp", bearer, express.json({ limit: "100mb" }) /* base64 attachments: 64 MB is ~86 MB encoded */, async (req, res) => {
     const server = createServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
@@ -111,7 +111,7 @@ async function main() {
     return; // exit 0; systemd restarts it only on failure
   }
   const { createMcpServer } = await import("./mcp-server.mjs");
-  const app = createApp({ publicUrl, createServer: createMcpServer });
+  const app = createApp({ publicUrl, createServer: () => createMcpServer({ remote: true }) });
   app.listen(PORT, "127.0.0.1", () => log(`Remote MCP on 127.0.0.1:${PORT}, published as ${publicUrl}/mcp`));
 }
 

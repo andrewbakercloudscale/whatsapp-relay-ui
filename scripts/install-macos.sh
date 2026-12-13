@@ -313,19 +313,19 @@ register_codex_plugin() {
 # Anthropic clients speak the same stdio MCP protocol, so they run the same server;
 # it talks to the one relay host, so several clients never fight over the socket.
 # In server mode the MCP server runs on the server, next to the service and its files, over ssh.
+# A small local proxy sits in front of ssh so an attachment path on this Mac still works:
+# it sends the file's bytes instead of a path the server cannot see.
 mcp_server_json() {
   local node="$1"
   "${node}" -e '
-    const [node, script, dataDir, remote, remoteCmd, sshPath] = process.argv.slice(1);
+    const [node, script, proxy, dataDir, remote, remoteCmd, sshPath] = process.argv.slice(1);
+    const ssh = ["/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", remote, remoteCmd];
     const server = remote
-      ? {
-          type: "stdio", command: "/usr/bin/ssh",
-          args: ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", remote, remoteCmd],
-          env: { PATH: sshPath },
-        }
+      ? { type: "stdio", command: node, args: [proxy, ...ssh], env: { PATH: sshPath } }
       : { type: "stdio", command: node, args: [script], env: { WHATSAPP_RELAY_DATA_DIR: dataDir } };
     process.stdout.write(JSON.stringify(server));
-  ' "${node}" "${PLUGIN_DIR}/scripts/mcp-server.mjs" "${DATA_DIR}" "${REMOTE}" "$(remote_cmd mcp)" "${SSH_PATH}"
+  ' "${node}" "${PLUGIN_DIR}/scripts/mcp-server.mjs" "${PLUGIN_DIR}/scripts/mcp-ssh-proxy.mjs" \
+    "${DATA_DIR}" "${REMOTE}" "$(remote_cmd mcp)" "${SSH_PATH}"
 }
 
 register_claude() {
