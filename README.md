@@ -167,9 +167,11 @@ they go when it reconnects.
 |---|---|
 | `path` | An absolute path to a file on your computer. In server mode the Mac sends the file's bytes over ssh, so a Mac path still works. Not offered to remote (ChatGPT) clients. |
 | `url` | A public http(s) link the relay downloads. Private and local addresses (your LAN, the relay's own API) are refused, including after a redirect. |
-| `base64` | The file's bytes, or a `data:` URL. This is how ChatGPT / Dot sends a file it made. |
+| `base64` | The file's bytes, or a `data:` URL. |
 | `fileName`, `mimeType` | Optional; guessed from the link or the name. |
 | `asDocument` | Send a photo or video as a file, at full quality. |
+
+Remote (ChatGPT / Dot) clients also get `file`, marked with `openai/fileParams`: ChatGPT fills it with a file from the conversation (an uploaded PDF, a photo, an attachment it fetched) as a short-lived download link, and the relay sends that file. After updating, refresh the app in ChatGPT (Settings → Apps → WhatsApp Relay → Refresh) so it sees the new field.
 
 JPEG, PNG, WebP and GIF show as photos, MP4 and MOV as videos, audio as audio, and anything
 else (PDF, Word, Excel, zip...) as a document. The limit is 64 MB. Scheduled attachments are

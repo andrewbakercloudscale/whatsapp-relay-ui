@@ -802,21 +802,38 @@ async function routeSend({ chatId, chatName, phone, account }) {
   return { context, ...target, reason: choice.reason, signature: settings.accounts[choice.accountId]?.signature ?? "" };
 }
 
-server.tool(
+server.registerTool(
   "whatsapp_send_message",
-  [
-    "Send a text message on WhatsApp, or a file (photo, video, audio, PDF or any document) with an optional caption.",
+  {
+  description: [
+    "Send a text message on WhatsApp, or a file (photo, video, audio, PDF or any document) with an optional caption, to a person or a group.",
     "To an existing chat: chatId or chatName. To anyone else: phone in international format (e.g. +27 82 123 4567), which starts a new chat; no app or screen needed.",
     "To send later: sendAt (ISO 8601 with offset, e.g. 2026-05-01T19:30:00+02:00) or delayMinutes. Scheduled messages wait in the relay service and go out on time even if the computer that asked is asleep or locked.",
     "See whatsapp_list_scheduled and whatsapp_cancel_scheduled.",
-    `To attach a file give attachment with one of: url (a public http(s) link the relay downloads)${remote ? "" : ", path (an absolute path to a file on this computer)"} or base64 (a data: URL works too). Photos and videos show inline, anything else arrives as a document; asDocument sends a photo as a file at full quality. Up to ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB. text becomes the caption.`,
+    ...(remote ? ["To send a file from this conversation (an uploaded or generated PDF, photo or document, or an email attachment you have as a file), pass it as file."] : []),
+    `To attach a file give ${remote ? "file, or " : ""}attachment with one of: url (a public http(s) link the relay downloads)${remote ? "" : ", path (an absolute path to a file on this computer)"} or base64 (a data: URL works too). Photos and videos show inline, anything else arrives as a document; asDocument sends a photo as a file at full quality. Up to ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB. text becomes the caption.`,
     "Which number sends follows the owner's assistant settings in WhatsApp Relay (see whatsapp_list_accounts): by default the number the chat is on, or always one set number; some numbers may be off limits, and a signature may be added. The result says which number sent."
   ].join(" "),
-  {
+  inputSchema: {
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
     phone: z.string().min(1).optional().describe("Phone number in international format, for a chat that does not exist yet."),
-    text: z.string().max(4000).optional().describe("The message, or the caption when there is an attachment."),
+    text: z.string().max(4000).optional().describe("The message, or the caption when there is a file."),
+    // ChatGPT fills a field listed in openai/fileParams with a conversation file, as a
+    // short-lived download link; the relay fetches it like any other url.
+    ...(remote
+      ? {
+          file: z
+            .object({
+              download_url: z.string().min(1).describe("Link to the file's bytes."),
+              file_id: z.string().optional(),
+              mime_type: z.string().optional(),
+              file_name: z.string().optional()
+            })
+            .optional()
+            .describe("A file from this conversation to send, with text as its caption.")
+        }
+      : {}),
     attachment: z
       .object({
         ...(remote ? {} : { path: z.string().min(1).optional().describe("Absolute path to a file on this computer.") }),
@@ -832,12 +849,22 @@ server.tool(
     delayMinutes: z.number().positive().optional().describe("Send this many minutes from now."),
     account: ACCOUNT_PARAM
   },
-  async ({ chatId, chatName, phone, text, attachment, sendAt, delayMinutes, account }) => {
+  ...(remote ? { _meta: { "openai/fileParams": ["file"] } } : {})
+  },
+  async ({ chatId, chatName, phone, text, file: chatFile, attachment, sendAt, delayMinutes, account }) => {
     let staged = null;
     let stagedIn = null;
     try {
       if (!chatId && !chatName && !phone) throw new Error("Give chatId, chatName or phone.");
-      if (!text?.trim() && !attachment) throw new Error("Give text, an attachment, or both.");
+      if (chatFile && attachment) throw new Error("Give file or attachment, not both.");
+      if (chatFile) {
+        attachment = {
+          url: chatFile.download_url,
+          ...(chatFile.file_name ? { fileName: chatFile.file_name } : {}),
+          ...(chatFile.mime_type ? { mimeType: chatFile.mime_type } : {})
+        };
+      }
+      if (!text?.trim() && !attachment) throw new Error("Give text, a file, or both.");
       const { context, chat, isNew, verified, reason, signature } = await routeSend({ chatId, chatName, phone, account });
       const due = resolveSendTime({ sendAt, delayMinutes });
       const { bridgeState } = context;
