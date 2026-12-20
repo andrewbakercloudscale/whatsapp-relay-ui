@@ -27,6 +27,7 @@ import { readRelayHost, relayHostRequest, renderQrText } from "./relay-host-clie
 import { listAccounts, phoneDigits, resolveAccount } from "./accounts.mjs";
 import { SAME_NUMBER, applySignature, chooseSendAccount, loadAssistantSettings } from "./assistant-settings.mjs";
 import { credsFile, storeFile } from "./paths.mjs";
+import { MAX_SPEED, MAX_TTS_CHARS, MIN_SPEED, TTS_PROVIDERS, VOICE_HINTS, synthesizeSpeech } from "./cloud-tts.mjs";
 import {
   MAX_ATTACHMENT_BYTES,
   captionWithSignature,
@@ -852,10 +853,7 @@ server.registerTool(
   ...(remote ? { _meta: { "openai/fileParams": ["file"] } } : {})
   },
   async ({ chatId, chatName, phone, text, file: chatFile, attachment, sendAt, delayMinutes, account }) => {
-    let staged = null;
-    let stagedIn = null;
     try {
-      if (!chatId && !chatName && !phone) throw new Error("Give chatId, chatName or phone.");
       if (chatFile && attachment) throw new Error("Give file or attachment, not both.");
       if (chatFile) {
         attachment = {
@@ -865,64 +863,130 @@ server.registerTool(
         };
       }
       if (!text?.trim() && !attachment) throw new Error("Give text, a file, or both.");
-      const { context, chat, isNew, verified, reason, signature } = await routeSend({ chatId, chatName, phone, account });
-      const due = resolveSendTime({ sendAt, delayMinutes });
-      const { bridgeState } = context;
-      const from = (context.multi ? ` from ${context.account.label}` : "") + (reason ? ` (${reason})` : "");
-      const fresh = isNew ? ` (new chat${verified ? ", number is on WhatsApp" : ", number not checked yet"})` : "";
-      // Read the file now, so a bad link or path fails here rather than at send time.
-      const file = attachment ? await loadAttachment(attachment, { allowPath: !remote }) : null;
-      const what = file ? `${file.kind} ${file.fileName} (${Math.ceil(file.buffer.length / 1024)} KB)` : "message";
-
-      if (bridgeState.ownsLiveSession) {
-        if (file) {
-          stagedIn = context.account.paths.outboxDir;
-          staged = await stageAttachment(file, stagedIn);
-        }
-        const command = await enqueueControllerCommand(
-          {
-            type: "send_message",
-            payload: {
-              chatId: chat.id,
-              chatName: chat.displayName,
-              text: text ?? "",
-              ...(staged ? { media: staged } : {})
-            }
-          },
-          { outboxDir: context.account.paths.outboxDir, notBefore: due }
-        );
-        const hostStatus = context.hostAccount?.status ?? bridgeState.relayHost?.status;
-        const via = bridgeState.relayHost ? "the WhatsApp Relay host" : "the controller bridge";
-        const warning =
-          hostStatus && hostStatus !== "connected"
-            ? ` WARNING: this account is ${hostStatus}; the message will send once it reconnects.`
-            : "";
-        staged = null; // the queued command owns the file now
-        if (due) {
-          return textResult(
-            `Scheduled ${what}${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
-          );
-        }
-        return textResult(
-          `Queued ${what}${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`
-        );
-      }
-
-      if (due) {
-        throw new Error("Scheduling needs the WhatsApp Relay service (menu bar app), which is not running.");
-      }
-      const socket = await runtime.ensureConnected();
-      // Through the relay host the host adds the signature; here nothing else will.
-      if (file) {
-        await sendMedia(socket, chat.id, file, file.buffer, captionWithSignature(text, signature, applySignature));
-      } else {
-        await socket.sendMessage(chat.id, { text: applySignature(text, signature) });
-      }
-      return textResult(`Sent ${what} to ${chat.displayName} (${chat.id})${fresh}.`);
+      // Read the file once the chat is known, so a bad link or path fails here rather than at send time.
+      return await deliver(
+        { chatId, chatName, phone, account, text, sendAt, delayMinutes },
+        attachment ? () => loadAttachment(attachment, { allowPath: !remote }) : null
+      );
     } catch (error) {
-      if (staged) await removeStaged(staged, stagedIn);
       return textResult(error.message, { isError: true });
     }
+  }
+);
+
+/**
+ * Send (or queue, or schedule) text and an optional file to a chat, through the relay
+ * host when it runs. makeFile is called after the chat is found, so a missing chat
+ * fails before any download or synthesis.
+ */
+async function deliver({ chatId, chatName, phone, account, text, sendAt, delayMinutes }, makeFile, { describe } = {}) {
+  let staged = null;
+  let stagedIn = null;
+  try {
+    if (!chatId && !chatName && !phone) throw new Error("Give chatId, chatName or phone.");
+    const { context, chat, isNew, verified, reason, signature } = await routeSend({ chatId, chatName, phone, account });
+    const due = resolveSendTime({ sendAt, delayMinutes });
+    const { bridgeState } = context;
+    const from = (context.multi ? ` from ${context.account.label}` : "") + (reason ? ` (${reason})` : "");
+    const fresh = isNew ? ` (new chat${verified ? ", number is on WhatsApp" : ", number not checked yet"})` : "";
+    const file = makeFile ? await makeFile() : null;
+    const what = describe
+      ? describe(file)
+      : file
+        ? `${file.kind} ${file.fileName} (${Math.ceil(file.buffer.length / 1024)} KB)`
+        : "message";
+
+    if (bridgeState.ownsLiveSession) {
+      if (file) {
+        stagedIn = context.account.paths.outboxDir;
+        staged = await stageAttachment(file, stagedIn);
+      }
+      const command = await enqueueControllerCommand(
+        {
+          type: "send_message",
+          payload: {
+            chatId: chat.id,
+            chatName: chat.displayName,
+            text: text ?? "",
+            ...(staged ? { media: staged } : {})
+          }
+        },
+        { outboxDir: context.account.paths.outboxDir, notBefore: due }
+      );
+      const hostStatus = context.hostAccount?.status ?? bridgeState.relayHost?.status;
+      const via = bridgeState.relayHost ? "the WhatsApp Relay host" : "the controller bridge";
+      const warning =
+        hostStatus && hostStatus !== "connected"
+          ? ` WARNING: this account is ${hostStatus}; the message will send once it reconnects.`
+          : "";
+      staged = null; // the queued command owns the file now
+      if (due) {
+        return textResult(
+          `Scheduled ${what}${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
+        );
+      }
+      return textResult(`Queued ${what}${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`);
+    }
+
+    if (due) {
+      throw new Error("Scheduling needs the WhatsApp Relay service (menu bar app), which is not running.");
+    }
+    const socket = await runtime.ensureConnected();
+    // Through the relay host the host adds the signature; here nothing else will.
+    if (file) {
+      await sendMedia(socket, chat.id, file, file.buffer, captionWithSignature(text, signature, applySignature));
+    } else {
+      await socket.sendMessage(chat.id, { text: applySignature(text, signature) });
+    }
+    return textResult(`Sent ${what} to ${chat.displayName} (${chat.id})${fresh}.`);
+  } catch (error) {
+    if (staged) await removeStaged(staged, stagedIn);
+    return textResult(error.message, { isError: true });
+  }
+}
+
+server.tool(
+  "whatsapp_send_voice_note",
+  [
+    "Send a voice note on WhatsApp in a natural, human-sounding voice (cloud text-to-speech through OpenAI or Together AI, not a robotic computer voice). It arrives as a normal voice-note bubble.",
+    "To a chat: chatId or chatName; to anyone else: phone in international format. sendAt or delayMinutes to send later.",
+    "text is what is spoken. style describes how, in plain words (e.g. \"warm and light, smiling\", \"calm and slow, British accent\", \"excited\"). speed is 0.5 to 2 (1 is normal).",
+    `voice picks the speaker. Together AI: ${VOICE_HINTS.together} OpenAI: ${VOICE_HINTS.openai}`,
+    "provider is together or openai; leave it out for the relay's default. The result says which voice was used."
+  ].join(" "),
+  {
+    chatId: z.string().min(1).optional(),
+    chatName: z.string().min(1).optional(),
+    phone: z.string().min(1).optional().describe("Phone number in international format, for a chat that does not exist yet."),
+    text: z.string().min(1).max(MAX_TTS_CHARS).describe("What to say."),
+    style: z.string().max(500).optional().describe("How to say it, in plain words: tone, mood, accent, pace."),
+    speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("0.5 (slow) to 2 (fast); 1 is normal."),
+    voice: z.string().min(1).max(60).optional().describe("Speaker, e.g. aiden, af_heart, bf_emma, marin."),
+    provider: z.enum(TTS_PROVIDERS).optional().describe("together or openai; default: the relay's setting."),
+    sendAt: z.string().min(1).optional().describe("When to send, ISO 8601 with a UTC offset. Omit to send now."),
+    delayMinutes: z.number().positive().optional().describe("Send this many minutes from now."),
+    account: ACCOUNT_PARAM
+  },
+  async ({ chatId, chatName, phone, text, style, speed, voice, provider, sendAt, delayMinutes, account }) => {
+    let spoken = null;
+    return deliver(
+      { chatId, chatName, phone, account, text: "", sendAt, delayMinutes },
+      async () => {
+        spoken = await synthesizeSpeech({ text, style, speed, voice, provider });
+        return {
+          buffer: spoken.buffer,
+          fileName: "voice-note.ogg",
+          mimeType: spoken.mimeType,
+          kind: "audio",
+          ptt: true,
+          seconds: spoken.seconds
+        };
+      },
+      {
+        describe: () =>
+          `${spoken.seconds}s voice note (${spoken.provider} ${spoken.voice}${spoken.styled ? ", styled" : style ? ", style not supported by this voice" : ""}${spoken.speed !== 1 ? `, ${spoken.speed}x` : ""})`
+      }
+    );
   }
 );
 

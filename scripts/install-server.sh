@@ -43,7 +43,7 @@ usage: install-server.sh [--tz Area/City] [--no-link] [--help]
 Installs or updates the relay service as a systemd service (${SYSTEMCTL}):
   checkout   ${DEST}
   data       ${DATA_DIR}
-  command    ${BIN} (status, link, add, logs, restart, mcp)
+  command    ${BIN} (status, link, add, logs, restart, mcp, tts)
 
   --tz ZONE   time zone for scheduled messages (default: the server's own)
   --no-link   do not show the QR code when WhatsApp is not linked yet
@@ -133,6 +133,12 @@ ensure_dependencies() {
     log "Installing npm"
     pkg_install npm
   fi
+  # Voice notes (whatsapp_send_voice_note) turn speech into Ogg/Opus with ffmpeg. Optional:
+  # Fedora/RHEL ship it only from RPM Fusion, so a failure here is a warning, not the end.
+  if ! command -v ffmpeg >/dev/null; then
+    log "Installing ffmpeg (for voice notes)"
+    pkg_install ffmpeg || log "WARNING: could not install ffmpeg; voice notes will not work until it is installed"
+  fi
   log "Node $("${NODE}" -v) at ${NODE}"
 }
 
@@ -172,9 +178,10 @@ case "\${1:-status}" in
             if [[ "\${1:-}" == cloudflare ]]; then shift; exec bash "${DEST}/scripts/remote-cloudflare.sh" "\$@"; fi
             "${NODE}" "\${scripts}/remote-cli.mjs" "\$@" || exit \$?
             case "\${1:-}" in enable|disable|signout) ${SYSTEMCTL} restart ${MCP_UNIT} ;; esac ;;
+  tts)      shift; exec "${NODE}" "\${scripts}/tts-cli.mjs" "\$@" ;;
   update)   exec bash "${DEST}/scripts/install-server.sh" --no-link ;;
   uninstall) shift; exec bash "${DEST}/scripts/uninstall.sh" "\$@" ;;
-  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | uninstall [--purge] | datadir | mcp | remote enable <url>|cloudflare <host>|disable|pair|status|signout" >&2; exit 2 ;;
+  *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | uninstall [--purge] | datadir | mcp | tts status|key|default|voice|style|say | remote enable <url>|cloudflare <host>|disable|pair|status|signout" >&2; exit 2 ;;
 esac
 BIN_EOF
   chmod 755 "${BIN}"

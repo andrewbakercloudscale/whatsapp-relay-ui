@@ -178,6 +178,36 @@ else (PDF, Word, Excel, zip...) as a document. The limit is 64 MB. Scheduled att
 kept beside the outbox (`controller-outbox.media/`) until they send or are cancelled. The
 signature is added to the caption; audio has no caption, so the text follows it as a message.
 
+### Voice notes in a natural voice
+
+`whatsapp_send_voice_note` speaks `text` with a cloud voice and sends it as a normal
+voice-note bubble: `style` says how in plain words ("warm and light, smiling", "calm, British
+accent"), `speed` is 0.5 to 2, `voice` picks the speaker, `provider` is `together` or `openai`.
+`sendAt` / `delayMinutes` schedule it like a message.
+
+| Provider | Voices | Style | Speed |
+|---|---|---|---|
+| Together AI, Qwen3 TTS (default) | `aiden`, `ryan` | yes | applied after (pitch kept) |
+| Together AI, Kokoro (any `af_`/`am_`/`bf_`/`bm_` voice) | American `af_heart`, `af_bella`, `am_adam`, `am_michael`; British `bf_emma`, `bf_isabella`, `bm_george`, `bm_lewis` | no | applied after |
+| OpenAI `gpt-4o-mini-tts` | `marin`, `cedar` (best), `coral`, `sage`, `ash`... | yes | native |
+
+OpenAI has scheduled `gpt-4o-mini-tts` to shut down on 2027-01-06, with no replacement on its
+speech endpoint, so Together AI is the default. The relay needs ffmpeg (the server installer
+has it on most distros) and an API key, which you put on the relay yourself:
+
+```bash
+whatsapp-relay tts key together        # paste the key when asked (or pipe it in)
+whatsapp-relay tts key openai          # optional
+whatsapp-relay tts default together    # which one when none is asked for
+whatsapp-relay tts voice together bf_emma
+whatsapp-relay tts say "Hello" --style "warm" --out /tmp/hello.ogg   # try it
+whatsapp-relay tts status
+```
+
+Keys are kept in `tts.json` in the relay's data folder (mode 600), or read from
+`TOGETHER_API_KEY` / `OPENAI_API_KEY`. On a Mac without server mode, run
+`node plugins/whatsapp-relay/scripts/tts-cli.mjs` with the same arguments.
+
 ## Assistant replies: which number, and a signature
 
 In the window (menu → **Set up** next to the ✨ line), **Assistant replies** sets what Dot,

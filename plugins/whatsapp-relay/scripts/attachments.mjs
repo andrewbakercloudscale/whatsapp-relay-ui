@@ -179,7 +179,14 @@ export async function stageAttachment(attachment, outboxDir) {
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const file = `${crypto.randomUUID()}${path.extname(attachment.fileName).slice(0, 12)}`;
   await fs.writeFile(path.join(dir, file), attachment.buffer, { mode: 0o600 });
-  return { file, fileName: attachment.fileName, mimeType: attachment.mimeType, kind: attachment.kind, size: attachment.buffer.length };
+  return {
+    file,
+    fileName: attachment.fileName,
+    mimeType: attachment.mimeType,
+    kind: attachment.kind,
+    size: attachment.buffer.length,
+    ...(attachment.ptt ? { ptt: true, seconds: attachment.seconds } : {})
+  };
 }
 
 /** The staged file of a queued message. The name is reduced to a base name: no escaping the folder. */
@@ -205,7 +212,7 @@ export async function removeStaged(media, outboxDir) {
 }
 
 /** The Baileys message content for a file, with the caption (images, videos, documents). */
-export function mediaContent({ kind, mimeType, fileName }, buffer, caption) {
+export function mediaContent({ kind, mimeType, fileName, ptt, seconds }, buffer, caption) {
   const withCaption = caption ? { caption } : {};
   switch (kind) {
     case "image":
@@ -213,8 +220,14 @@ export function mediaContent({ kind, mimeType, fileName }, buffer, caption) {
     case "video":
       return { video: buffer, mimetype: mimeType, ...withCaption };
     case "audio":
-      // WhatsApp audio has no caption; the caller sends the text after it.
-      return { audio: buffer, mimetype: mimeType };
+      // WhatsApp audio has no caption; the caller sends the text after it. ptt makes it a
+      // voice note (the waveform bubble) rather than an audio file.
+      return {
+        audio: buffer,
+        mimetype: mimeType,
+        ...(ptt ? { ptt: true } : {}),
+        ...(Number(seconds) > 0 ? { seconds: Number(seconds) } : {})
+      };
     default:
       return { document: buffer, mimetype: mimeType, fileName, ...withCaption };
   }
@@ -234,5 +247,6 @@ export function captionWithSignature(text, signature, applySignature) {
  */
 export async function sendMedia(socket, target, media, buffer, caption) {
   await socket.sendMessage(target, mediaContent(media, buffer, caption));
-  if (media.kind === "audio" && caption) await socket.sendMessage(target, { text: caption });
+  // A voice note's words are in the audio already; a signature line after it would be noise.
+  if (media.kind === "audio" && caption && !media.ptt) await socket.sendMessage(target, { text: caption });
 }
