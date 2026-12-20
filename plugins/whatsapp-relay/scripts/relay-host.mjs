@@ -31,6 +31,7 @@ import {
 import { drainControllerCommands } from "./controller-outbox.mjs";
 import { applySignature, loadAssistantSettings, saveAssistantSettings } from "./assistant-settings.mjs";
 import { captionWithSignature, readStaged, removeStaged, sendMedia } from "./attachments.mjs";
+import { applyTtsChange, loadTtsConfig, publicTtsSettings, saveTtsConfig, synthesizeSpeech } from "./cloud-tts.mjs";
 import {
   dataDir,
   ensureRuntimeDirs,
@@ -634,6 +635,44 @@ async function handle(req, url) {
       return settings;
     }
     throw httpError(405, "method not allowed");
+  }
+
+  // Voice notes: provider, keys (never sent back), voice, style, speed; and a sample to play.
+  if (url.pathname === "/v1/tts") {
+    if (method === "GET") return publicTtsSettings(await loadTtsConfig());
+    if (method === "PUT") {
+      const change = await readJsonBody(req);
+      let next;
+      try {
+        next = applyTtsChange(await loadTtsConfig(), change);
+      } catch (error) {
+        throw httpError(400, error.message);
+      }
+      await saveTtsConfig(next);
+      const keyChanged = ["together", "openai"].some((name) => change?.[name]?.apiKey !== undefined);
+      recordEvent("voice_settings", keyChanged ? "voice note settings changed (API key updated)" : "voice note settings changed");
+      return publicTtsSettings(next);
+    }
+    throw httpError(405, "method not allowed");
+  }
+  if (method === "POST" && url.pathname === "/v1/tts/preview") {
+    const { text, provider, voice, style, speed } = await readJsonBody(req);
+    try {
+      const note = await synthesizeSpeech(
+        { text: String(text ?? "").slice(0, 500), provider, voice, style, speed },
+        { preview: true }
+      );
+      return {
+        audio: note.buffer.toString("base64"),
+        mimeType: note.mimeType,
+        seconds: note.seconds,
+        provider: note.provider,
+        voice: note.voice,
+        styled: note.styled
+      };
+    } catch (error) {
+      throw httpError(400, error.message);
+    }
   }
 
   // Blocked by another relay process: stop it (or clear its leftover claim) and connect.

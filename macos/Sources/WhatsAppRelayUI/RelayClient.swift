@@ -193,6 +193,10 @@ struct RelayClient {
         try await call("PUT", "/v1/assistant", body: change)
     }
 
+    func voice() async throws -> VoiceSettings { try await call("GET", "/v1/tts") }
+    func saveVoice(_ change: [String: Any]) async throws -> VoiceSettings { try await call("PUT", "/v1/tts", body: change) }
+    func previewVoice(_ request: [String: Any]) async throws -> VoicePreview { try await call("POST", "/v1/tts/preview", body: request) }
+
     private func escape(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
     }

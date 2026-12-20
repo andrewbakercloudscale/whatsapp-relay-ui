@@ -490,6 +490,7 @@ struct MainWindowView: View {
                     if model.accounts.first(where: { $0.main })?.hasCreds == true {
                         AddAccountButton(action: addAccount)
                         AssistantCard(model: model)
+                        VoiceCard()
                     }
                 }
                 // Talks to the server over ssh, not the tunnel, so it stays usable while the tunnel is down.

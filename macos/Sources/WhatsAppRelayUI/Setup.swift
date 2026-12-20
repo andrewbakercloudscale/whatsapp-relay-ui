@@ -326,12 +326,13 @@ struct SetupWizard: View {
     private var maxContentHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 900) - 240 }
 
     enum Step: Int, CaseIterable {
-        case whatsapp, location, replies, chatgpt, done
+        case whatsapp, location, replies, voice, chatgpt, done
         var title: String {
             switch self {
             case .whatsapp: return "WhatsApp"
             case .location: return "Where it runs"
             case .replies: return "Assistant replies"
+            case .voice: return "Voice"
             case .chatgpt: return "ChatGPT"
             case .done: return "Done"
             }
@@ -341,6 +342,7 @@ struct SetupWizard: View {
             case .whatsapp: return "qrcode"
             case .location: return "server.rack"
             case .replies: return "sparkles"
+            case .voice: return "waveform"
             case .chatgpt: return "globe"
             case .done: return "checkmark.seal"
             }
@@ -398,6 +400,7 @@ struct SetupWizard: View {
         case .whatsapp: return "Link WhatsApp"
         case .location: return "Where should it run?"
         case .replies: return "How the assistant replies"
+        case .voice: return "A natural voice for voice notes"
         case .chatgpt: return "ChatGPT and Dot without the Mac"
         case .done: return "All set"
         }
@@ -408,6 +411,7 @@ struct SetupWizard: View {
         case .whatsapp: return "The relay acts as a linked device on your phone, like WhatsApp Web. Link one number or several (work, personal)."
         case .location: return "The relay is a small background service. On this Mac it stops while the Mac sleeps; on a Linux server it keeps going."
         case .replies: return "Which number Dot, Codex and Claude send from, which numbers they never send from, and how replies are signed."
+        case .voice: return "Optional. Voice notes from the assistant are spoken by a cloud voice (Together AI or OpenAI). Add a key, pick a voice and a style, and play a sample."
         case .chatgpt: return "Optional. Lets ChatGPT (and Dot) reach the relay on your server directly over https, so it works with the Mac asleep. Codex, Claude Code and Claude Desktop need nothing here."
         case .done: return "You can come back to this wizard any time: Set up in the menu, or the wrench."
         }
@@ -423,6 +427,12 @@ struct SetupWizard: View {
         case .replies:
             if model.accounts.contains(where: \.hasCreds) {
                 AssistantCard(model: model)
+            } else {
+                notYet("Link WhatsApp first", back: .whatsapp)
+            }
+        case .voice:
+            if model.accounts.contains(where: \.hasCreds) {
+                VoiceCard()
             } else {
                 notYet("Link WhatsApp first", back: .whatsapp)
             }
@@ -507,7 +517,7 @@ struct SetupWizard: View {
                 Button { SetupWindow.close() } label: { Text("Finish") }
                     .buttonStyle(FilledButton(color: Theme.purple))
             } else {
-                Button { step = Step(rawValue: step.rawValue + 1)! } label: { Label(step == .chatgpt || step == .location ? "Next (or skip)" : "Next", systemImage: "chevron.right") }
+                Button { step = Step(rawValue: step.rawValue + 1)! } label: { Label(step == .chatgpt || step == .location || step == .voice ? "Next (or skip)" : "Next", systemImage: "chevron.right") }
                     .buttonStyle(FilledButton(color: Theme.purple))
             }
         }

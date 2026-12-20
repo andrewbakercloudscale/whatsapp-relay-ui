@@ -117,7 +117,7 @@ async function main() {
           provider: option(args, "provider"),
           voice: option(args, "voice"),
           style: option(args, "style"),
-          speed: option(args, "speed") ? Number(option(args, "speed")) : 1
+          speed: option(args, "speed") ? Number(option(args, "speed")) : undefined
         },
         { config }
       );

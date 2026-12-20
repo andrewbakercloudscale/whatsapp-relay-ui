@@ -3,6 +3,19 @@ import Foundation
 /// Made-up status for screenshots and UI work: `--demo setup|single|multi|qr|add|added|down`.
 /// No real numbers, names or messages, so the pictures can go in the public README.
 enum DemoData {
+    static let voice = VoiceSettings(
+        provider: "together", speed: 1.1,
+        providers: [
+            "together": .init(hasKey: true, keySource: "saved", keyHint: "9f2c", voice: "bf_emma", style: "warm and light, smiling",
+                              voices: [.init(id: "aiden", label: "Aiden · American man · follows style", styled: true),
+                                       .init(id: "bf_emma", label: "Emma · British woman", styled: nil)],
+                              keyPage: "https://api.together.ai/settings/api-keys"),
+            "openai": .init(hasKey: false, keySource: "none", keyHint: "", voice: "marin", style: "",
+                            voices: [.init(id: "marin", label: "Marin · best quality", styled: true)],
+                            keyPage: "https://platform.openai.com/api-keys"),
+        ],
+        openaiShutdown: "2027-01-06")
+
     /// Personal is off limits; replies always come from Work, signed.
     static let assistant = AssistantSettings(replyFrom: "work", accounts: [
         "main": .init(allowSend: false, signature: ""),

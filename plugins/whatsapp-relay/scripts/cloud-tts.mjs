@@ -22,6 +22,30 @@ export const PROVIDER_DEFAULTS = {
   // OpenAI shuts gpt-4o-mini-tts down on 2027-01-06 with no Speech API replacement yet.
   openai: { model: "gpt-4o-mini-tts", voice: "marin" }
 };
+/** Voices offered in the app, with a plain label. styled: follows a style. */
+export const VOICES = {
+  together: [
+    { id: "aiden", label: "Aiden · American man · follows style", styled: true },
+    { id: "ryan", label: "Ryan · man · follows style", styled: true },
+    { id: "af_heart", label: "Heart · American woman" },
+    { id: "af_bella", label: "Bella · American woman" },
+    { id: "af_nicole", label: "Nicole · American woman, soft" },
+    { id: "am_adam", label: "Adam · American man" },
+    { id: "am_michael", label: "Michael · American man" },
+    { id: "bf_emma", label: "Emma · British woman" },
+    { id: "bf_isabella", label: "Isabella · British woman" },
+    { id: "bm_george", label: "George · British man" },
+    { id: "bm_lewis", label: "Lewis · British man" }
+  ],
+  openai: ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"].map(
+    (id) => ({ id, label: id[0].toUpperCase() + id.slice(1) + (id === "marin" || id === "cedar" ? " · best quality" : ""), styled: true })
+  )
+};
+export const KEY_PAGES = {
+  together: "https://api.together.ai/settings/api-keys",
+  openai: "https://platform.openai.com/api-keys"
+};
+
 export const VOICE_HINTS = {
   together:
     "Qwen3 (takes a style): aiden, ryan. Kokoro (no style): American af_heart, af_bella, af_nicole, am_adam, am_michael; British bf_emma, bf_isabella, bm_george, bm_lewis.",
@@ -45,6 +69,56 @@ export async function saveTtsConfig(config, file = ttsConfigFile()) {
   const temp = `${file}.${crypto.randomUUID()}.tmp`;
   await fs.writeFile(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   await fs.rename(temp, file);
+}
+
+/** The settings for the app: never the keys themselves, only whether one is set and its last 4. */
+export function publicTtsSettings(config = {}, env = process.env) {
+  const providers = {};
+  for (const name of TTS_PROVIDERS) {
+    const saved = config[name] ?? {};
+    const key = apiKeyFor(name, config, env);
+    providers[name] = {
+      hasKey: Boolean(key),
+      keySource: saved.apiKey ? "saved" : key ? "environment" : "none",
+      keyHint: key ? key.slice(-4) : "",
+      voice: saved.voice || PROVIDER_DEFAULTS[name].voice,
+      style: saved.style ?? "",
+      voices: VOICES[name],
+      keyPage: KEY_PAGES[name]
+    };
+  }
+  return {
+    provider: chooseProvider(undefined, config, env),
+    speed: clampSpeed(config.speed ?? 1),
+    providers,
+    openaiShutdown: "2027-01-06"
+  };
+}
+
+/** Apply a change from the app: { provider, speed, together: { apiKey, voice, style }, openai: {...} }. "" clears. */
+export function applyTtsChange(config = {}, change = {}) {
+  const next = { ...config };
+  if (change.provider !== undefined) {
+    if (!TTS_PROVIDERS.includes(change.provider)) throw new Error("provider must be together or openai");
+    next.provider = change.provider;
+  }
+  if (change.speed !== undefined) next.speed = clampSpeed(change.speed);
+  for (const name of TTS_PROVIDERS) {
+    const part = change[name];
+    if (!part || typeof part !== "object") continue;
+    const saved = { ...(next[name] ?? {}) };
+    for (const field of ["apiKey", "voice", "style"]) {
+      if (part[field] === undefined) continue;
+      const value = String(part[field] ?? "").trim();
+      if (field === "apiKey" && value && (/\s/.test(value) || value.length > 300)) throw new Error("That does not look like an API key.");
+      if (field === "voice" && value.length > 60) throw new Error("voice is too long");
+      if (field === "style" && value.length > 500) throw new Error("style is at most 500 characters");
+      if (value) saved[field] = value;
+      else delete saved[field];
+    }
+    next[name] = saved;
+  }
+  return next;
 }
 
 export function apiKeyFor(provider, config, env = process.env) {
@@ -138,17 +212,19 @@ function run(command, args, { input } = {}) {
 }
 
 /** Audio in any format → mono Ogg/Opus, the format WhatsApp voice notes use; and its length. */
-export async function toVoiceNote(audio, { speed = 1, tempo = true } = {}) {
+export async function toVoiceNote(audio, { speed = 1, tempo = true, preview = false } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wa-tts-"));
   try {
     const input = path.join(dir, "in");
-    const output = path.join(dir, "out.ogg");
+    const output = path.join(dir, preview ? "out.m4a" : "out.ogg");
     await fs.writeFile(input, audio);
     const filter = tempo ? tempoFilter(speed) : null;
     await run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y", "-i", input,
       ...(filter ? ["-filter:a", filter] : []),
-      "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "48k", "-application", "voip", output
+      ...(preview
+        ? ["-ac", "1", "-ar", "44100", "-c:a", "aac", "-b:a", "96k", output]
+        : ["-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "48k", "-application", "voip", output])
     ]);
     const probe = await run("ffprobe", [
       "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", output
@@ -165,14 +241,15 @@ export async function toVoiceNote(audio, { speed = 1, tempo = true } = {}) {
  * speed 0.5 to 2. Returns an Ogg/Opus voice note.
  */
 export async function synthesizeSpeech(
-  { text, provider: requested, voice, style, speed = 1 },
-  { config, env = process.env, fetchImpl = fetch } = {}
+  { text, provider: requested, voice, style, speed },
+  { config, env = process.env, fetchImpl = fetch, preview = false } = {}
 ) {
   const body = String(text ?? "").trim();
   if (!body) throw new Error("Nothing to say: text is empty.");
   if (body.length > MAX_TTS_CHARS) throw new Error(`Voice notes take up to ${MAX_TTS_CHARS} characters.`);
   const cfg = config ?? (await loadTtsConfig());
   const provider = chooseProvider(requested, cfg, env);
+  speed = clampSpeed(speed ?? cfg.speed ?? 1);
   const key = apiKeyFor(provider, cfg, env);
   if (!key) {
     throw new Error(
@@ -197,10 +274,11 @@ export async function synthesizeSpeech(
     throw new Error(`${provider} text-to-speech failed (HTTP ${response.status})${detail ? `: ${detail}` : ""}`);
   }
   const audio = Buffer.from(await response.arrayBuffer());
-  const note = await toVoiceNote(audio, { speed, tempo: request.tempoInFfmpeg });
+  const note = await toVoiceNote(audio, { speed, tempo: request.tempoInFfmpeg, preview });
   return {
     ...note,
-    mimeType: "audio/ogg; codecs=opus",
+    // A preview is AAC in .m4a, which a Mac plays; a voice note is Ogg/Opus, which WhatsApp wants.
+    mimeType: preview ? "audio/mp4" : "audio/ogg; codecs=opus",
     provider,
     model: request.model,
     voice: request.voice,

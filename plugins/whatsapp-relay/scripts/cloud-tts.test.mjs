@@ -121,3 +121,30 @@ test("the audio comes back as an Ogg/Opus voice note with its length", { skip: !
   assert.equal(content.ptt, true);
   assert.equal(content.seconds, 1);
 });
+
+test("the app's view never carries a key; changes set and clear fields", async () => {
+  const { applyTtsChange, publicTtsSettings } = await import("./cloud-tts.mjs");
+  let config = applyTtsChange({}, { provider: "openai", speed: 3, together: { apiKey: "tgp_secret_abcd", voice: "bf_emma", style: "warm" } });
+  assert.equal(config.provider, "openai");
+  assert.equal(config.speed, 2);
+  const view = publicTtsSettings(config, {});
+  assert.equal(JSON.stringify(view).includes("tgp_secret"), false);
+  assert.equal(view.providers.together.keyHint, "abcd");
+  assert.equal(view.providers.together.voice, "bf_emma");
+  assert.equal(view.providers.openai.hasKey, false);
+  assert.ok(view.providers.together.voices.some((voice) => voice.id === "bf_emma"));
+
+  config = applyTtsChange(config, { together: { apiKey: "", style: "" } });
+  assert.equal(config.together.apiKey, undefined);
+  assert.equal(config.together.style, undefined);
+  assert.equal(config.together.voice, "bf_emma");
+  assert.throws(() => applyTtsChange(config, { provider: "elevenlabs" }), /together or openai/);
+  assert.throws(() => applyTtsChange(config, { openai: { apiKey: "sk with spaces" } }), /API key/);
+});
+
+test("a preview is an .m4a the Mac can play", { skip: !hasFfmpeg && "no ffmpeg" }, async () => {
+  const fetchImpl = async () => ({ ok: true, arrayBuffer: async () => silenceWav(1) });
+  const note = await synthesizeSpeech({ text: "hi" }, { config: { together: { apiKey: "k" } }, env: {}, fetchImpl, preview: true });
+  assert.equal(note.mimeType, "audio/mp4");
+  assert.equal(note.buffer.subarray(4, 8).toString(), "ftyp");
+});

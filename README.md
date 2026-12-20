@@ -194,7 +194,10 @@ accent"), `speed` is 0.5 to 2, `voice` picks the speaker, `provider` is `togethe
 
 OpenAI has scheduled `gpt-4o-mini-tts` to shut down on 2027-01-06, with no replacement on its
 speech endpoint, so Together AI is the default. The relay needs ffmpeg (the server installer
-has it on most distros) and an API key, which you put on the relay yourself:
+has it on most distros) and an API key. The easiest way is the app: **Voice notes** card in
+the window (or step 4 of the setup wizard), where you paste the key, pick the service, voice,
+style and speed, and play a sample. The key goes to the relay and is never shown again. Or on
+the relay's computer:
 
 ```bash
 whatsapp-relay tts key together        # paste the key when asked (or pipe it in)
