@@ -139,6 +139,15 @@ ensure_dependencies() {
     log "Installing ffmpeg (for voice notes)"
     pkg_install ffmpeg || log "WARNING: could not install ffmpeg; voice notes will not work until it is installed"
   fi
+  # Reading files people send (whatsapp_get_attachment): pdftotext for PDFs, unzip for Word.
+  if ! command -v pdftotext >/dev/null; then
+    log "Installing pdftotext (to read PDFs people send)"
+    case "${PKG}" in
+      apt-get) pkg_install poppler-utils ;;
+      *)       pkg_install poppler-utils 2>/dev/null || pkg_install poppler ;;
+    esac || log "WARNING: could not install pdftotext; PDFs people send cannot be read until it is installed"
+  fi
+  command -v unzip >/dev/null || pkg_install unzip || log "WARNING: could not install unzip; Word files cannot be read"
   log "Node $("${NODE}" -v) at ${NODE}"
 }
 
@@ -179,7 +188,8 @@ case "\${1:-status}" in
             "${NODE}" "\${scripts}/remote-cli.mjs" "\$@" || exit \$?
             case "\${1:-}" in enable|disable|signout) ${SYSTEMCTL} restart ${MCP_UNIT} ;; esac ;;
   tts)      shift; exec "${NODE}" "\${scripts}/tts-cli.mjs" "\$@" ;;
-  update)   exec bash "${DEST}/scripts/install-server.sh" --no-link ;;
+  update)   git -C "${DEST}" pull --ff-only --quiet || exit \$?   # so the new installer runs, not this copy's
+            exec bash "${DEST}/scripts/install-server.sh" --no-link ;;
   uninstall) shift; exec bash "${DEST}/scripts/uninstall.sh" "\$@" ;;
   *) echo "usage: whatsapp-relay status | link [account] | add <name> | logs [lines] | log [lines] | restart | stop | start | disable | enable | update | uninstall [--purge] | datadir | mcp | tts status|key|default|voice|style|say | remote enable <url>|cloudflare <host>|disable|pair|status|signout" >&2; exit 2 ;;
 esac

@@ -126,6 +126,52 @@ export function extractMessageType(message) {
 
 const METADATA_KEYS = new Set(["senderKeyDistributionMessage", "messageContextInfo"]);
 
+const MEDIA_KINDS = {
+  imageMessage: "image",
+  videoMessage: "video",
+  audioMessage: "audio",
+  documentMessage: "document",
+  stickerMessage: "sticker",
+  ptvMessage: "video"
+};
+
+/** Bytes as base64, whatever shape they arrive in (Uint8Array, Buffer JSON, base64). */
+function toBase64(value) {
+  if (!value) return null;
+  if (typeof value === "string") return value;
+  if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
+  if (Array.isArray(value?.data)) return Buffer.from(value.data).toString("base64");
+  if (typeof value === "object") {
+    const bytes = Object.values(value);
+    if (bytes.length && bytes.every((byte) => Number.isInteger(byte))) return Buffer.from(bytes).toString("base64");
+  }
+  return null;
+}
+
+/**
+ * What a media message is, and what it takes to download it later: WhatsApp media sits
+ * encrypted on its servers, and the key travels in the message. Null for text.
+ */
+export function extractMediaInfo(message) {
+  const payload = unwrapMessage(message);
+  if (!payload) return null;
+  const field = Object.keys(MEDIA_KINDS).find((key) => payload[key]);
+  if (!field) return null;
+  const media = payload[field];
+  const length = Number(media.fileLength?.low ?? media.fileLength ?? 0);
+  return {
+    kind: MEDIA_KINDS[field],
+    mimetype: media.mimetype ?? null,
+    fileName: media.fileName ?? null,
+    fileLength: Number.isFinite(length) && length > 0 ? length : null,
+    seconds: media.seconds ?? null,
+    ptt: Boolean(media.ptt),
+    url: media.url ?? null,
+    directPath: media.directPath ?? null,
+    mediaKey: toBase64(media.mediaKey)
+  };
+}
+
 export function extractAudioMessage(message) {
   const payload = unwrapMessage(message);
   if (!payload?.audioMessage) {
@@ -310,6 +356,8 @@ export class WhatsAppStore {
       text: extractMessageText(message.message),
       messageType: extractMessageType(message.message)
     };
+    const media = extractMediaInfo(message.message);
+    if (media) messageEntry.media = media;
 
     const list = this.data.messages[remoteJid] ?? [];
     const existingIndex = list.findIndex((item) => item.id === messageEntry.id);

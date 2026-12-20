@@ -146,6 +146,7 @@ book club on my Work WhatsApp that I'm running late"). The tools:
 | `whatsapp_list_accounts` | Linked accounts and their status. |
 | `whatsapp_list_chats`, `whatsapp_read_messages` | Recent chats and messages from the cache. |
 | `whatsapp_send_message` | Send a text to a chat, or to any number in international format (`phone: "+27 82 123 4567"`, a new chat; checked to be on WhatsApp first). Add `sendAt` or `delayMinutes` to send later. Add `attachment` to send a file (below). |
+| `whatsapp_get_attachment` | Open a file someone sent (PDF, Word, Markdown, text, CSV, JSON as text; photos as an image). `whatsapp_read_messages` shows each file's `messageId`. Works for files that arrive from v1.0.75 on: older messages did not keep the download key. |
 | `whatsapp_list_scheduled`, `whatsapp_cancel_scheduled` | Messages waiting to go out, and cancelling one. |
 | `whatsapp_auth_status`, `whatsapp_start_auth` | Status, or a QR code in the chat to link. |
 | `whatsapp_add_account` | Link another number; returns its QR code. |

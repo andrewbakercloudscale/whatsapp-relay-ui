@@ -27,6 +27,7 @@ import { readRelayHost, relayHostRequest, renderQrText } from "./relay-host-clie
 import { listAccounts, phoneDigits, resolveAccount } from "./accounts.mjs";
 import { SAME_NUMBER, applySignature, chooseSendAccount, loadAssistantSettings } from "./assistant-settings.mjs";
 import { credsFile, storeFile } from "./paths.mjs";
+import { describeMedia, downloadMedia, mediaToContent } from "./media-reader.mjs";
 import { MAX_SPEED, MAX_TTS_CHARS, MIN_SPEED, TTS_PROVIDERS, VOICE_HINTS, synthesizeSpeech } from "./cloud-tts.mjs";
 import {
   MAX_ATTACHMENT_BYTES,
@@ -64,6 +65,11 @@ function messageSummary(message) {
     ? new Date(message.timestamp * 1000).toISOString()
     : "unknown-time";
   const author = message.fromMe ? "me" : message.pushName || message.participant || "contact";
+  if (message.media) {
+    // The id lets an assistant open the file with whatsapp_get_attachment.
+    const caption = message.text && !/^\[\w+\]$/.test(message.text) ? ` ${message.text}` : "";
+    return `- [${stamp}] ${author}: ${describeMedia(message.media)}${caption} (messageId: ${message.id})`;
+  }
   return `- [${stamp}] ${author}: ${message.text || `[${message.messageType}]`}`;
 }
 
@@ -654,7 +660,7 @@ server.tool(
 
 server.tool(
   "whatsapp_read_messages",
-  "Read recent messages from one WhatsApp chat, identified by chat id or name.",
+  "Read recent messages from one WhatsApp chat, identified by chat id or name. Files (documents, photos, PDFs) show with a messageId: open them with whatsapp_get_attachment.",
   {
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
@@ -674,6 +680,45 @@ server.tool(
       return textResult(
         withAccount(context, [`chat: ${chat.displayName} (${chat.id})`, ...messages.map(messageSummary)]).join("\n")
       );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_get_attachment",
+  [
+    "Open a file someone sent in a WhatsApp chat (document, PDF, Word, Markdown, text, CSV, JSON, photo) and read it.",
+    "Give the chat (chatId or chatName) and the messageId whatsapp_read_messages shows next to the file; without messageId it opens the newest file in the chat.",
+    "Text, Markdown, CSV, JSON, PDF and Word (.docx) come back as text; photos as an image."
+  ].join(" "),
+  {
+    chatId: z.string().min(1).optional(),
+    chatName: z.string().min(1).optional(),
+    messageId: z.string().min(1).optional().describe("The id whatsapp_read_messages shows next to the file."),
+    account: ACCOUNT_PARAM
+  },
+  async ({ chatId, chatName, messageId, account }) => {
+    try {
+      const context = await accountContext(account);
+      const chat = resolveChatOrError({ chatId, chatName }, context.store);
+      const messages = context.store.getMessages(chat.id, 500);
+      const message = messageId
+        ? messages.find((entry) => entry.id === messageId)
+        : [...messages].reverse().find((entry) => entry.media);
+      if (!message) {
+        throw new Error(
+          messageId
+            ? `No message ${messageId} in ${chat.displayName}. whatsapp_read_messages lists the ids.`
+            : `No files among the recent messages in ${chat.displayName}.`
+        );
+      }
+      if (!message.media) throw new Error(`Message ${message.id} has no file: ${message.text}`);
+      const buffer = await downloadMedia(message.media);
+      const from = message.fromMe ? "me" : message.pushName || message.participant || "contact";
+      const header = `${describeMedia({ ...message.media, fileLength: buffer.length })} from ${from} in ${chat.displayName}, ${formatTimestamp(message.timestamp)}`;
+      return { content: await mediaToContent(message.media, buffer, header) };
     } catch (error) {
       return textResult(error.message, { isError: true });
     }
