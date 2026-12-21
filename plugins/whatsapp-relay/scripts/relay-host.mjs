@@ -382,6 +382,10 @@ class Account {
     try {
       await drainControllerCommands(
         async (command) => {
+          if (command.type === "edit_message" || command.type === "delete_message") {
+            await this.changeMessage(command);
+            return;
+          }
           if (command.type !== "send_message") {
             throw Object.assign(new Error(`Unknown command type: ${command.type}`), {
               code: "ERR_CONTROLLER_COMMAND_INVALID"
@@ -421,6 +425,34 @@ class Account {
       );
     } finally {
       this.processingOutbox = false;
+    }
+  }
+
+  /** Edits or deletes (for everyone) a message, as queued by whatsapp_edit_message / whatsapp_delete_message. */
+  async changeMessage(command) {
+    const { key, text } = command.payload ?? {};
+    const edit = command.type === "edit_message";
+    if (!key?.remoteJid || !key?.id || (edit && !(typeof text === "string" && text.trim()))) {
+      throw Object.assign(new Error(`${command.type} needs the message key${edit ? " and the new text" : ""}.`), {
+        code: "ERR_CONTROLLER_COMMAND_INVALID"
+      });
+    }
+    // Same rule as sending: an account the assistant may not send from is not changed either.
+    const settings = await loadAssistantSettings([...host.accounts.keys()]);
+    const mine = settings.accounts[this.id];
+    if (mine && !mine.allowSend) {
+      recordEvent("send_refused", `${this.label} is not allowed to ${edit ? "edit" : "delete"} for the assistant`, this);
+      throw Object.assign(new Error(`The assistant may not change messages on ${this.label}.`), {
+        code: "ERR_CONTROLLER_COMMAND_INVALID"
+      });
+    }
+    const socket = await this.runtime.ensureConnected(10_000);
+    if (edit) {
+      await socket.sendMessage(key.remoteJid, { text: applySignature(text, mine?.signature), edit: key });
+      recordEvent("edited", `${key.remoteJid} (message ${key.id})`, this);
+    } else {
+      await socket.sendMessage(key.remoteJid, { delete: key });
+      recordEvent("deleted", `${key.remoteJid} (message ${key.id})`, this);
     }
   }
 

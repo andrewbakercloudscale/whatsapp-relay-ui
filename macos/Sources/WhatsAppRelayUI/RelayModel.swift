@@ -189,6 +189,8 @@ final class RelayModel: ObservableObject {
         case "blocked": return ("Blocked: \(detail)", "lock.fill", Theme.red)
         case "takeover": return ("Unblocked: \(detail)", "lock.open.fill", Theme.green)
         case "sent": return ("Sent a message for Codex/Claude", "paperplane.fill", Theme.teal)
+        case "edited": return ("Edited a message for Codex/Claude", "pencil", Theme.teal)
+        case "deleted": return ("Deleted a message for Codex/Claude", "trash", Theme.slate)
         case "account_added": return ("Account added", "plus.circle.fill", Theme.blue)
         case "account_removed": return ("Account removed: \(detail.split(separator: ";").first.map(String.init) ?? "")", "minus.circle.fill", Theme.slate)
         case "account_renamed": return ("Renamed to \(detail)", "pencil.circle.fill", Theme.blue)

@@ -28,6 +28,7 @@ import { listAccounts, phoneDigits, resolveAccount } from "./accounts.mjs";
 import { SAME_NUMBER, applySignature, chooseSendAccount, loadAssistantSettings } from "./assistant-settings.mjs";
 import { credsFile, storeFile } from "./paths.mjs";
 import { describeMedia, downloadMedia, mediaToContent } from "./media-reader.mjs";
+import { checkDeletable, checkEditable, messageKey, pickMessage } from "./message-edits.mjs";
 import { MAX_SPEED, MAX_TTS_CHARS, MIN_SPEED, TTS_PROVIDERS, VOICE_HINTS, synthesizeSpeech } from "./cloud-tts.mjs";
 import {
   MAX_ATTACHMENT_BYTES,
@@ -70,7 +71,9 @@ function messageSummary(message) {
     const caption = message.text && !/^\[\w+\]$/.test(message.text) ? ` ${message.text}` : "";
     return `- [${stamp}] ${author}: ${describeMedia(message.media)}${caption} (messageId: ${message.id})`;
   }
-  return `- [${stamp}] ${author}: ${message.text || `[${message.messageType}]`}`;
+  if (message.deleted) return `- [${stamp}] ${author}: [deleted] (messageId: ${message.id})`;
+  // The id lets an assistant edit or delete it (whatsapp_edit_message / whatsapp_delete_message).
+  return `- [${stamp}] ${author}: ${message.text || `[${message.messageType}]`}${message.edited ? " (edited)" : ""} (messageId: ${message.id})`;
 }
 
 function formatTimestamp(value) {
@@ -660,7 +663,7 @@ server.tool(
 
 server.tool(
   "whatsapp_read_messages",
-  "Read recent messages from one WhatsApp chat, identified by chat id or name. Files (documents, photos, PDFs) show with a messageId: open them with whatsapp_get_attachment.",
+  "Read recent messages from one WhatsApp chat, identified by chat id or name. Each message shows its messageId: open a file (document, photo, PDF) with whatsapp_get_attachment, or change a message with whatsapp_edit_message / whatsapp_delete_message.",
   {
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
@@ -719,6 +722,97 @@ server.tool(
       const from = message.fromMe ? "me" : message.pushName || message.participant || "contact";
       const header = `${describeMedia({ ...message.media, fileLength: buffer.length })} from ${from} in ${chat.displayName}, ${formatTimestamp(message.timestamp)}`;
       return { content: await mediaToContent(message.media, buffer, header) };
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+/** The account and chat a message lives in: the account given, else the one that has the chat. */
+async function chatContext({ chatId, chatName, account }) {
+  if (account) {
+    const context = await accountContext(account);
+    return { context, chat: resolveChatOrError({ chatId, chatName }, context.store) };
+  }
+  const found = await findChatAccount({ chatId, chatName }, await listAccounts());
+  const context = await accountContext(found?.accountId);
+  return { context, chat: found?.chat ?? resolveChatOrError({ chatId, chatName }, context.store) };
+}
+
+/** Queues an edit or delete for the relay host, or does it here when this process owns WhatsApp. */
+async function changeMessage(context, type, key, text) {
+  const { bridgeState } = context;
+  if (bridgeState.ownsLiveSession) {
+    if (!bridgeState.relayHost) throw new Error("Editing and deleting need the WhatsApp Relay service (menu bar app), which is not running.");
+    await enqueueControllerCommand(
+      { type, payload: { key, ...(text !== undefined ? { text } : {}) } },
+      { outboxDir: context.account.paths.outboxDir }
+    );
+    const status = context.hostAccount?.status ?? bridgeState.relayHost?.status;
+    return status && status !== "connected" ? ` WARNING: this account is ${status}; it happens once it reconnects.` : "";
+  }
+  const socket = await runtime.ensureConnected();
+  if (type === "edit_message") {
+    const settings = await loadAssistantSettings([context.account.id]);
+    await socket.sendMessage(key.remoteJid, { text: applySignature(text, settings.accounts[context.account.id]?.signature), edit: key });
+  } else {
+    await socket.sendMessage(key.remoteJid, { delete: key });
+  }
+  return "";
+}
+
+const preview = (text) => `"${String(text ?? "").replace(/\s+/g, " ").slice(0, 60)}"`;
+
+server.tool(
+  "whatsapp_edit_message",
+  [
+    "Change the text of a WhatsApp message sent from this number; the chat shows it as edited.",
+    "Give the chat (chatId or chatName) and the messageId whatsapp_read_messages shows; without messageId it edits the newest message I sent there.",
+    "WhatsApp allows edits for 15 minutes after sending, and only for text (not a file or its caption). Otherwise delete it and send a new one."
+  ].join(" "),
+  {
+    chatId: z.string().min(1).optional(),
+    chatName: z.string().min(1).optional(),
+    messageId: z.string().min(1).optional().describe("The id whatsapp_read_messages shows. Omit for my newest message in the chat."),
+    text: z.string().min(1).describe("The new text, in full."),
+    account: ACCOUNT_PARAM
+  },
+  async ({ chatId, chatName, messageId, text, account }) => {
+    try {
+      if (!chatId && !chatName) throw new Error("Give chatId or chatName.");
+      const { context, chat } = await chatContext({ chatId, chatName, account });
+      const message = pickMessage(context.store.getMessages(chat.id, 500), { messageId, chatName: chat.displayName, newestMine: true });
+      checkEditable(message);
+      const warning = await changeMessage(context, "edit_message", messageKey(message), text);
+      return textResult(`Edited message ${message.id} in ${chat.displayName}: ${preview(message.text)} → ${preview(text)}.${warning}`);
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_delete_message",
+  [
+    "Delete a WhatsApp message for everyone; the chat shows \"This message was deleted\". It cannot be undone.",
+    "Give the chat (chatId or chatName) and the messageId whatsapp_read_messages shows.",
+    "Your own messages, up to about 2.5 days after sending; in a group where this number is an admin, other people's too."
+  ].join(" "),
+  {
+    chatId: z.string().min(1).optional(),
+    chatName: z.string().min(1).optional(),
+    messageId: z.string().min(1).describe("The id whatsapp_read_messages shows next to the message."),
+    account: ACCOUNT_PARAM
+  },
+  async ({ chatId, chatName, messageId, account }) => {
+    try {
+      if (!chatId && !chatName) throw new Error("Give chatId or chatName.");
+      const { context, chat } = await chatContext({ chatId, chatName, account });
+      const message = pickMessage(context.store.getMessages(chat.id, 500), { messageId, chatName: chat.displayName });
+      checkDeletable(message);
+      const warning = await changeMessage(context, "delete_message", messageKey(message));
+      const what = message.media ? describeMedia(message.media) : preview(message.text);
+      return textResult(`Deleted message ${message.id} in ${chat.displayName} for everyone: ${what}.${warning}`);
     } catch (error) {
       return textResult(error.message, { isError: true });
     }

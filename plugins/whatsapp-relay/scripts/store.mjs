@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { protocolChange } from "./message-edits.mjs";
 
 const DEFAULT_MAX_MESSAGES_PER_CHAT = 200;
 
@@ -345,6 +346,13 @@ export class WhatsAppStore {
       return;
     }
 
+    // An edit or delete changes the message it points at, rather than being a message itself.
+    const change = protocolChange(unwrapMessage(message.message), extractMessageText);
+    if (change) {
+      this.applyChange(remoteJid, change);
+      return;
+    }
+
     const timestamp = normalizeTimestamp(message.messageTimestamp);
     const messageEntry = {
       id: message.key?.id ?? `${remoteJid}:${timestamp ?? Date.now()}`,
@@ -447,6 +455,27 @@ export class WhatsAppStore {
       );
 
     return chats.slice(0, limit);
+  }
+
+  /** Applies an edit ({kind: "edit", id, text}) or a delete ({kind: "delete", id}) to a cached message. */
+  applyChange(chatId, change) {
+    const list = this.data.messages[chatId] ?? [];
+    const target = list.find((item) => item.id === change.id);
+    if (!target) return false;
+    if (change.kind === "edit") {
+      target.text = change.text;
+      target.edited = true;
+    } else {
+      target.deleted = true;
+      target.text = "";
+      delete target.media;
+    }
+    const chat = this.data.chats[chatId];
+    if (chat && list[list.length - 1] === target) {
+      chat.lastMessageText = target.deleted ? "[deleted]" : target.text;
+    }
+    this.scheduleSave();
+    return true;
   }
 
   getMessages(chatId, limit = 20) {
