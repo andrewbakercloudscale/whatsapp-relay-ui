@@ -135,6 +135,8 @@ async function main() {
   const onChildGone = async (code, signal) => {
     if (gone) return;
     gone = true;
+    // The client is done and ssh closed with it: a normal end, nothing to carry on with.
+    if (stdinClosed && pending.size === 0) process.exit(code ?? (signal ? 1 : 0));
     const https = await loadFallback(fallbackFile);
     if (!https) process.exit(code ?? (signal ? 1 : 0));
     process.stderr.write(`mcp-ssh-proxy: ssh ended (${signal ?? code}); continuing over HTTPS at ${new URL(https.url).host}\n`);
