@@ -314,14 +314,17 @@ register_codex_plugin() {
 # it talks to the one relay host, so several clients never fight over the socket.
 # In server mode the MCP server runs on the server, next to the service and its files, over ssh.
 # A small local proxy sits in front of ssh so an attachment path on this Mac still works:
-# it sends the file's bytes instead of a path the server cannot see.
+# it sends the file's bytes instead of a path the server cannot see. When ssh is blocked
+# (Zscaler cuts ssh through a tunnel), it carries on over the server's HTTPS address with
+# the device token in remote-mcp.json (fetch_device_token), if remote access is on.
 mcp_server_json() {
   local node="$1"
   "${node}" -e '
     const [node, script, proxy, dataDir, remote, remoteCmd, sshPath] = process.argv.slice(1);
+    const fallback = ["--fallback", dataDir + "/remote-mcp.json"];
     const ssh = ["/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", remote, remoteCmd];
     const server = remote
-      ? { type: "stdio", command: node, args: [proxy, ...ssh], env: { PATH: sshPath } }
+      ? { type: "stdio", command: node, args: [proxy, ...fallback, ...ssh], env: { PATH: sshPath } }
       : { type: "stdio", command: node, args: [script], env: { WHATSAPP_RELAY_DATA_DIR: dataDir } };
     process.stdout.write(JSON.stringify(server));
   ' "${node}" "${PLUGIN_DIR}/scripts/mcp-server.mjs" "${PLUGIN_DIR}/scripts/mcp-ssh-proxy.mjs" \
@@ -411,7 +414,21 @@ setup_server() {
   mv "${DATA_DIR}/relay-host.token.new" "${DATA_DIR}/relay-host.token"
   chmod 600 "${DATA_DIR}/relay-host.token"
   printf '%s\n' "${REMOTE}" > "${REMOTE_FILE}"
+  fetch_device_token
   install_tunnel
+}
+
+# A device token for the MCP proxy's HTTPS fallback, when the server has remote access on.
+fetch_device_token() {
+  local name json
+  name="mac-$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+  if json="$(server_ssh "$(remote_cmd remote device-token "${name}" --json)" 2>/dev/null)" \
+      && [[ "${json}" == *'"token"'* ]]; then
+    ( umask 077; printf '%s\n' "${json}" > "${DATA_DIR}/remote-mcp.json" )
+    log "Claude keeps working over HTTPS when ssh is blocked (device token ${name})"
+  elif [[ ! -f "${DATA_DIR}/remote-mcp.json" ]]; then
+    log "No HTTPS fallback for Claude (remote access is off on the server); it uses ssh only"
+  fi
 }
 
 # The menu bar app talks to 127.0.0.1:47321 as always; launchd keeps an ssh tunnel

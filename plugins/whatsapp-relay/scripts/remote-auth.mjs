@@ -223,6 +223,11 @@ export class RemoteAuthProvider {
   async verifyAccessToken(token) {
     const tokens = await readJson(this.tokensFile, {});
     const hash = sha256(token);
+    const device = Object.entries(await readJson(path.join(this.dir, "devices.json"), {})).find(([, d]) => d.hash === hash);
+    if (device) {
+      // A device token (the Mac's fallback when ssh is blocked): no expiry until signed out.
+      return { token, clientId: `device:${device[0]}`, scopes: [], expiresAt: Math.floor(this.now() / 1000) + ACCESS_TTL_S };
+    }
     const t = Object.values(tokens).find((x) => x.accessHash === hash);
     if (!t || t.accessExpiresAt < this.now()) {
       // The SDK's bearer middleware turns this into a 401 with WWW-Authenticate.
@@ -248,6 +253,24 @@ export class RemoteAuthProvider {
   }
 }
 
+// MARK: Device tokens
+
+/**
+ * A long-lived token for one of the owner's own computers, so its MCP proxy can reach this
+ * server over HTTPS when ssh is blocked (a corporate proxy such as Zscaler, say). Issued over
+ * ssh, which proves it is the owner; a new one for the same name replaces the old one.
+ */
+export async function issueDeviceToken(name, dir = remoteDir, now = Date.now()) {
+  const clean = String(name ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
+  if (!clean) throw new Error("a device token needs a name, e.g. my-mac");
+  const token = `wrd_${randomToken()}`;
+  const file = path.join(dir, "devices.json");
+  const devices = await readJson(file, {});
+  devices[clean] = { hash: sha256(token), issuedAt: new Date(now).toISOString() };
+  await writeJson(file, devices);
+  return { name: clean, token };
+}
+
 /** Who is signed in: one line per approved client. */
 export async function listRemoteClients(dir = remoteDir, now = Date.now()) {
   const clients = await readJson(path.join(dir, "clients.json"), {});
@@ -258,16 +281,29 @@ export async function listRemoteClients(dir = remoteDir, now = Date.now()) {
     const last = byClient.get(t.clientId);
     if (!last || last < t.issuedAt) byClient.set(t.clientId, t.issuedAt);
   }
-  return [...byClient].map(([id, lastSeen]) => ({
-    id,
-    name: clients[id]?.client_name ?? "unnamed client",
-    redirect: clients[id]?.redirect_uris?.[0] ?? null,
-    lastSeen
-  }));
+  const devices = await readJson(path.join(dir, "devices.json"), {});
+  return [
+    ...[...byClient].map(([id, lastSeen]) => ({
+      id,
+      name: clients[id]?.client_name ?? "unnamed client",
+      redirect: clients[id]?.redirect_uris?.[0] ?? null,
+      lastSeen
+    })),
+    ...Object.entries(devices).map(([name, d]) => ({ id: `device:${name}`, name: `${name} (device token)`, redirect: null, lastSeen: d.issuedAt }))
+  ];
 }
 
 /** Signs one client out (its tokens and registration); false when there was no such client. */
 export async function revokeRemoteClient(clientId, dir = remoteDir) {
+  if (String(clientId).startsWith("device:")) {
+    const file = path.join(dir, "devices.json");
+    const devices = await readJson(file, {});
+    const name = clientId.slice("device:".length);
+    if (!devices[name]) return false;
+    delete devices[name];
+    await writeJson(file, devices);
+    return true;
+  }
   const clients = await readJson(path.join(dir, "clients.json"), {});
   const tokens = await readJson(path.join(dir, "tokens.json"), {});
   let found = Boolean(clients[clientId]);
@@ -285,6 +321,7 @@ export async function revokeAllRemote(dir = remoteDir) {
   await fs.rm(path.join(dir, "tokens.json"), { force: true });
   await fs.rm(path.join(dir, "clients.json"), { force: true });
   await fs.rm(path.join(dir, "pairing.json"), { force: true });
+  await fs.rm(path.join(dir, "devices.json"), { force: true });
 }
 
 // MARK: Approval page

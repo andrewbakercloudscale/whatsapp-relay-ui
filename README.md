@@ -317,6 +317,13 @@ client. Tokens last an hour and renew themselves for up to a year of use; **Sign
 `whatsapp-relay-mcp`, which does nothing until it is turned on. Log: `mcp-http.log` in the
 data folder. The tools and the assistant reply rules are the same as over the Mac.
 
+**When ssh is blocked.** Claude on the Mac reaches the server over ssh. Some corporate proxies
+(Zscaler, for one) cut ssh through a tunnel while HTTPS still gets through. With remote access
+on, the installer gives the Mac a device token (`whatsapp-relay remote device-token <name>`,
+kept in `remote-mcp.json` in the app's data folder). When ssh fails or drops, Claude carries on
+over the HTTPS address. A tool call in flight when an open ssh session drops is reported, not
+repeated, so a message is never sent twice. `whatsapp-relay remote signout device:<name>` revokes it.
+
 ### About and updates
 
 **About** is the purple button at the bottom right of the menu and the window. It shows:

@@ -160,3 +160,50 @@ test("sign out one client: its tokens and registration go, the others stay", asy
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("remote MCP: a device token works without OAuth, and signing it out stops it", async () => {
+  const { issueDeviceToken } = await import("./remote-auth.mjs");
+  const { postOverHttps } = await import("./mcp-ssh-proxy.mjs");
+  await withApp(async ({ base, dir }) => {
+    const { name, token } = await issueDeviceToken("my mac", dir);
+    assert.equal(name, "my-mac");
+    const fallback = { url: `${base}/mcp`, token };
+    const call = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "ping", arguments: {} } });
+    const reply = JSON.parse(await postOverHttps(call, fallback));
+    assert.equal(reply.id, 7);
+    assert.equal(reply.result.content[0].text, "pong");
+    assert.equal(await postOverHttps(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), fallback), null);
+    assert.ok((await listRemoteClients(dir)).some((c) => c.id === "device:my-mac"));
+
+    // A new token for the same name replaces the old one.
+    const second = await issueDeviceToken("my mac", dir);
+    assert.match(JSON.parse(await postOverHttps(call, fallback)).error.message, /refused/);
+    assert.equal(JSON.parse(await postOverHttps(call, { ...fallback, token: second.token })).result.content[0].text, "pong");
+
+    assert.equal(await revokeRemoteClient("device:my-mac", dir), true);
+    assert.match(JSON.parse(await postOverHttps(call, { ...fallback, token: second.token })).error.message, /refused/);
+  });
+});
+
+test("ssh proxy: when ssh fails it answers the same requests over HTTPS", async () => {
+  const { issueDeviceToken } = await import("./remote-auth.mjs");
+  const { spawn } = await import("node:child_process");
+  await withApp(async ({ base, dir }) => {
+    const { token } = await issueDeviceToken("mac", dir);
+    const file = path.join(dir, "remote-mcp.json");
+    await fs.writeFile(file, JSON.stringify({ url: `${base}/mcp`, token }));
+    const proxy = spawn(process.execPath, [new URL("./mcp-ssh-proxy.mjs", import.meta.url).pathname, "--fallback", file, "/bin/sh", "-c", "sleep 0.2; exit 255"], { stdio: ["pipe", "pipe", "ignore"] });
+    let output = "";
+    proxy.stdout.on("data", (d) => { output += d; });
+    proxy.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } } })}\n`);
+    proxy.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    proxy.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ping", arguments: {} } })}\n`);
+    proxy.stdin.end();
+    const code = await new Promise((r) => proxy.on("exit", r));
+    const replies = output.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(code, 0);
+    assert.deepEqual(replies.map((r) => r.id), [1, 2]);
+    assert.ok(replies[0].result.serverInfo);
+    assert.equal(replies[1].result.content[0].text, "pong");
+  });
+});

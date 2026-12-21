@@ -7,6 +7,8 @@
 //   pair                       a pairing code to approve an assistant (10 minutes, 5 tries)
 //   status                     address, connector URL and which assistants are signed in
 //   signout                    sign every assistant out; they must pair again
+//   device-token <name>        a token for one of your own computers (its MCP proxy's HTTPS
+//                              fallback when ssh is blocked); run it over ssh, which proves it is you
 //
 // Prints JSON with --json, for the menu bar app.
 
@@ -14,6 +16,7 @@ import process from "node:process";
 
 import {
   activePairing,
+  issueDeviceToken,
   listRemoteClients,
   loadRemoteConfig,
   newPairingCode,
@@ -60,6 +63,13 @@ try {
       out({ code, expiresAt }, `Pairing code: ${code.slice(0, 4)} ${code.slice(4)}  (valid 10 minutes, 5 tries)`);
       break;
     }
+    case "device-token": {
+      const { publicUrl } = await loadRemoteConfig();
+      if (!publicUrl) throw new Error("remote access is off; turn it on first: whatsapp-relay remote enable https://your-address");
+      const { name, token } = await issueDeviceToken(arg);
+      out({ name, url: `${publicUrl}/mcp`, token }, token);
+      break;
+    }
     case "signout":
       if (arg) {
         if (!(await revokeRemoteClient(arg))) throw new Error(`no signed in client ${arg}; see: whatsapp-relay remote status`);
@@ -73,7 +83,7 @@ try {
       await status();
       break;
     default:
-      throw new Error("usage: whatsapp-relay remote enable <https://address> | cloudflare <hostname> | disable | pair | status | signout [client id]");
+      throw new Error("usage: whatsapp-relay remote enable <https://address> | cloudflare <hostname> | disable | pair | status | signout [client id] | device-token <name>");
   }
 } catch (error) {
   if (json) console.log(JSON.stringify({ error: error.message }));
