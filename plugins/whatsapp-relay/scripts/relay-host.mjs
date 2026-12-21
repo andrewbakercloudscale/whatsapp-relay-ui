@@ -391,7 +391,9 @@ class Account {
               code: "ERR_CONTROLLER_COMMAND_INVALID"
             });
           }
-          const { chatId, text, media } = command.payload ?? {};
+          const { chatId, text, media, quoted } = command.payload ?? {};
+          // A reply quotes the message it answers ({key, message}).
+          const options = quoted?.key?.id ? { quoted } : undefined;
           const hasText = typeof text === "string" && text.trim();
           if (!chatId || (!hasText && !media?.file)) {
             throw Object.assign(new Error("send_message needs chatId and text or an attachment."), {
@@ -413,13 +415,13 @@ class Account {
           if (media?.file) {
             const buffer = await readStaged(media, this.paths.outboxDir);
             const caption = captionWithSignature(text, mine?.signature, applySignature);
-            await sendMedia(socket, target, media, buffer, caption);
+            await sendMedia(socket, target, media, buffer, caption, options);
             await removeStaged(media, this.paths.outboxDir);
             recordEvent("sent", `${target} (${media.kind}: ${media.fileName})`, this);
             return;
           }
-          await socket.sendMessage(target, { text: applySignature(text, mine?.signature) });
-          recordEvent("sent", target, this);
+          await socket.sendMessage(target, { text: applySignature(text, mine?.signature) }, options);
+          recordEvent("sent", quoted ? `${target} (reply)` : target, this);
         },
         { outboxDir: this.paths.outboxDir, failedDir: this.paths.outboxFailedDir }
       );

@@ -166,3 +166,13 @@ test("the ssh proxy turns a path on this computer into base64 and leaves the res
   assert.equal(await inlineLocalAttachment(other), other);
   assert.equal(await inlineLocalAttachment("not json"), "not json");
 });
+
+test("sendMedia: passes the reply's quoted message through to WhatsApp", async () => {
+  const { sendMedia } = await import("./attachments.mjs");
+  const calls = [];
+  const socket = { sendMessage: async (...args) => calls.push(args) };
+  const quoted = { key: { remoteJid: "g@g.us", id: "X", fromMe: false }, message: { conversation: "hi" } };
+  await sendMedia(socket, "g@g.us", { kind: "document", mimeType: "application/pdf", fileName: "a.pdf" }, Buffer.from("x"), "cap", { quoted });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][2], { quoted });
+});

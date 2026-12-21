@@ -245,8 +245,8 @@ export function captionWithSignature(text, signature, applySignature) {
  * Send a file (and its caption). Audio cannot carry a caption, so the caption follows
  * as its own message.
  */
-export async function sendMedia(socket, target, media, buffer, caption) {
-  await socket.sendMessage(target, mediaContent(media, buffer, caption));
+export async function sendMedia(socket, target, media, buffer, caption, options) {
+  await socket.sendMessage(target, mediaContent(media, buffer, caption), options);
   // A voice note's words are in the audio already; a signature line after it would be noise.
   if (media.kind === "audio" && caption && !media.ptt) await socket.sendMessage(target, { text: caption });
 }

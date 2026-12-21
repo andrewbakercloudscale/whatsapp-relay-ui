@@ -950,6 +950,7 @@ server.registerTool(
     "To an existing chat: chatId or chatName. To anyone else: phone in international format (e.g. +27 82 123 4567), which starts a new chat; no app or screen needed.",
     "To send later: sendAt (ISO 8601 with offset, e.g. 2026-05-01T19:30:00+02:00) or delayMinutes. Scheduled messages wait in the relay service and go out on time even if the computer that asked is asleep or locked.",
     "See whatsapp_list_scheduled and whatsapp_cancel_scheduled.",
+    "To reply to a particular message (it shows quoted above the reply), give replyTo: the messageId whatsapp_read_messages shows.",
     ...(remote ? ["To send a file from this conversation (an uploaded or generated PDF, photo or document, or an email attachment you have as a file), pass it as file."] : []),
     `To attach a file give ${remote ? "file, or " : ""}attachment with one of: url (a public http(s) link the relay downloads)${remote ? "" : ", path (an absolute path to a file on this computer)"} or base64 (a data: URL works too). Photos and videos show inline, anything else arrives as a document; asDocument sends a photo as a file at full quality. Up to ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB. text becomes the caption.`,
     "Which number sends follows the owner's assistant settings in WhatsApp Relay (see whatsapp_list_accounts): by default the number the chat is on, or always one set number; some numbers may be off limits, and a signature may be added. The result says which number sent."
@@ -985,13 +986,14 @@ server.registerTool(
       })
       .optional()
       .describe("A file to send, with text as its caption."),
+    replyTo: z.string().min(1).optional().describe("messageId of the message to reply to (whatsapp_read_messages shows it); the reply quotes it."),
     sendAt: z.string().min(1).optional().describe("When to send, ISO 8601 with a UTC offset. Omit to send now."),
     delayMinutes: z.number().positive().optional().describe("Send this many minutes from now."),
     account: ACCOUNT_PARAM
   },
   ...(remote ? { _meta: { "openai/fileParams": ["file"] } } : {})
   },
-  async ({ chatId, chatName, phone, text, file: chatFile, attachment, sendAt, delayMinutes, account }) => {
+  async ({ chatId, chatName, phone, text, file: chatFile, attachment, replyTo, sendAt, delayMinutes, account }) => {
     try {
       if (chatFile && attachment) throw new Error("Give file or attachment, not both.");
       if (chatFile) {
@@ -1004,7 +1006,7 @@ server.registerTool(
       if (!text?.trim() && !attachment) throw new Error("Give text, a file, or both.");
       // Read the file once the chat is known, so a bad link or path fails here rather than at send time.
       return await deliver(
-        { chatId, chatName, phone, account, text, sendAt, delayMinutes },
+        { chatId, chatName, phone, account, text, replyTo, sendAt, delayMinutes },
         attachment ? () => loadAttachment(attachment, { allowPath: !remote }) : null
       );
     } catch (error) {
@@ -1014,11 +1016,27 @@ server.registerTool(
 );
 
 /**
+ * The message a reply quotes, as WhatsApp needs it ({key, message}). Looked up in the
+ * sending account's copy of the chat, else in the account that has the chat.
+ */
+async function quotedMessage(messageId, { chatId, chatName }, context, chat) {
+  let entry = context.store.getMessages(chat.id, 500).find((m) => m.id === messageId);
+  if (!entry && (chatId || chatName)) {
+    const other = await chatContext({ chatId, chatName }).catch(() => null);
+    entry = other?.context.store.getMessages(other.chat.id, 500).find((m) => m.id === messageId);
+  }
+  if (!entry) throw new Error(`No message ${messageId} in ${chat.displayName} to reply to. whatsapp_read_messages lists the ids.`);
+  if (entry.deleted) throw new Error("That message was deleted, so it cannot be replied to.");
+  const text = entry.text && !/^\[\w+\]$/.test(entry.text) ? entry.text : entry.media ? describeMedia(entry.media) : entry.text || "[message]";
+  return { key: messageKey(entry), message: { conversation: text } };
+}
+
+/**
  * Send (or queue, or schedule) text and an optional file to a chat, through the relay
  * host when it runs. makeFile is called after the chat is found, so a missing chat
  * fails before any download or synthesis.
  */
-async function deliver({ chatId, chatName, phone, account, text, sendAt, delayMinutes }, makeFile, { describe } = {}) {
+async function deliver({ chatId, chatName, phone, account, text, replyTo, sendAt, delayMinutes }, makeFile, { describe } = {}) {
   let staged = null;
   let stagedIn = null;
   try {
@@ -1028,6 +1046,8 @@ async function deliver({ chatId, chatName, phone, account, text, sendAt, delayMi
     const { bridgeState } = context;
     const from = (context.multi ? ` from ${context.account.label}` : "") + (reason ? ` (${reason})` : "");
     const fresh = isNew ? ` (new chat${verified ? ", number is on WhatsApp" : ", number not checked yet"})` : "";
+    const quoted = replyTo ? await quotedMessage(replyTo, { chatId, chatName }, context, chat) : null;
+    const replying = quoted ? ` replying to ${preview(quoted.message.conversation)}` : "";
     const file = makeFile ? await makeFile() : null;
     const what = describe
       ? describe(file)
@@ -1047,7 +1067,8 @@ async function deliver({ chatId, chatName, phone, account, text, sendAt, delayMi
             chatId: chat.id,
             chatName: chat.displayName,
             text: text ?? "",
-            ...(staged ? { media: staged } : {})
+            ...(staged ? { media: staged } : {}),
+            ...(quoted ? { quoted } : {})
           }
         },
         { outboxDir: context.account.paths.outboxDir, notBefore: due }
@@ -1061,10 +1082,10 @@ async function deliver({ chatId, chatName, phone, account, text, sendAt, delayMi
       staged = null; // the queued command owns the file now
       if (due) {
         return textResult(
-          `Scheduled ${what}${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
+          `Scheduled ${what}${replying}${from} to ${chat.displayName} (${chat.id})${fresh} for ${describeDue(due)}, held by ${via}. id: ${command.id}${warning}`
         );
       }
-      return textResult(`Queued ${what}${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`);
+      return textResult(`Queued ${what}${replying}${from} to ${chat.displayName} (${chat.id})${fresh} through ${via}.${warning}`);
     }
 
     if (due) {
@@ -1073,11 +1094,11 @@ async function deliver({ chatId, chatName, phone, account, text, sendAt, delayMi
     const socket = await runtime.ensureConnected();
     // Through the relay host the host adds the signature; here nothing else will.
     if (file) {
-      await sendMedia(socket, chat.id, file, file.buffer, captionWithSignature(text, signature, applySignature));
+      await sendMedia(socket, chat.id, file, file.buffer, captionWithSignature(text, signature, applySignature), quoted ? { quoted } : undefined);
     } else {
-      await socket.sendMessage(chat.id, { text: applySignature(text, signature) });
+      await socket.sendMessage(chat.id, { text: applySignature(text, signature) }, quoted ? { quoted } : undefined);
     }
-    return textResult(`Sent ${what} to ${chat.displayName} (${chat.id})${fresh}.`);
+    return textResult(`Sent ${what}${replying} to ${chat.displayName} (${chat.id})${fresh}.`);
   } catch (error) {
     if (staged) await removeStaged(staged, stagedIn);
     return textResult(error.message, { isError: true });
@@ -1091,7 +1112,7 @@ server.tool(
     "To a chat: chatId or chatName; to anyone else: phone in international format. sendAt or delayMinutes to send later.",
     "text is what is spoken. style describes how, in plain words (e.g. \"warm and light, smiling\", \"calm and slow, British accent\", \"excited\"). speed is 0.5 to 2 (1 is normal).",
     `voice picks the speaker. Together AI: ${VOICE_HINTS.together} OpenAI: ${VOICE_HINTS.openai}`,
-    "provider is together or openai; leave it out for the relay's default. The result says which voice was used."
+    "provider is together or openai; leave it out for the relay's default. The result says which voice was used. replyTo (a messageId) makes it a reply to that message."
   ].join(" "),
   {
     chatId: z.string().min(1).optional(),
@@ -1102,14 +1123,15 @@ server.tool(
     speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("0.5 (slow) to 2 (fast); 1 is normal."),
     voice: z.string().min(1).max(60).optional().describe("Speaker, e.g. aiden, af_heart, bf_emma, marin."),
     provider: z.enum(TTS_PROVIDERS).optional().describe("together or openai; default: the relay's setting."),
+    replyTo: z.string().min(1).optional().describe("messageId of the message to reply to (whatsapp_read_messages shows it); the reply quotes it."),
     sendAt: z.string().min(1).optional().describe("When to send, ISO 8601 with a UTC offset. Omit to send now."),
     delayMinutes: z.number().positive().optional().describe("Send this many minutes from now."),
     account: ACCOUNT_PARAM
   },
-  async ({ chatId, chatName, phone, text, style, speed, voice, provider, sendAt, delayMinutes, account }) => {
+  async ({ chatId, chatName, phone, text, style, speed, voice, provider, replyTo, sendAt, delayMinutes, account }) => {
     let spoken = null;
     return deliver(
-      { chatId, chatName, phone, account, text: "", sendAt, delayMinutes },
+      { chatId, chatName, phone, account, text: "", replyTo, sendAt, delayMinutes },
       async () => {
         spoken = await synthesizeSpeech({ text, style, speed, voice, provider });
         return {

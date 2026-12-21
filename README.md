@@ -149,6 +149,7 @@ book club on my Work WhatsApp that I'm running late"). The tools:
 | `whatsapp_get_attachment` | Open a file someone sent (PDF, Word, Markdown, text, CSV, JSON as text; photos as an image). `whatsapp_read_messages` shows each file's `messageId`. Works for files that arrive from v1.0.75 on: older messages did not keep the download key. |
 | `whatsapp_edit_message` | Change the text of a message sent from this number (WhatsApp allows 15 minutes, text only). Without `messageId` it edits my newest message in the chat. |
 | `whatsapp_delete_message` | Delete a message for everyone: your own up to about 2.5 days after sending, or anyone's in a group where you are admin. Needs the `messageId` `whatsapp_read_messages` shows. |
+| Replies | `whatsapp_send_message` and `whatsapp_send_voice_note` take `replyTo` (a `messageId`): the reply shows the original quoted above it, as when you swipe to reply on the phone. |
 | `whatsapp_list_scheduled`, `whatsapp_cancel_scheduled` | Messages waiting to go out, and cancelling one. |
 | `whatsapp_auth_status`, `whatsapp_start_auth` | Status, or a QR code in the chat to link. |
 | `whatsapp_add_account` | Link another number; returns its QR code. |
