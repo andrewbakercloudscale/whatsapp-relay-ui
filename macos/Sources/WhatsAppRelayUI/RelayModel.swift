@@ -38,6 +38,17 @@ final class RelayModel: ObservableObject {
     @Published private(set) var assistant: AssistantSettings?
     @Published private(set) var assistantError: String?
     @Published var busy = false
+    /// Server mode: Claude's connector can't reach the relay (or its last start failed), with the fix.
+    @Published private(set) var connectorProblem: ConnectorProblem?
+    @Published private(set) var connectorBusy = false
+    private var connectorCheckedAt: Date?
+    private var connectorSsh: String?
+    private var connectorHttps: ConnectorProbe.HttpsResult = .ok
+    private var connectorNotified = false
+    private var connectorDismissedAt: Date? {
+        get { UserDefaults.standard.object(forKey: "connectorDismissedAt") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "connectorDismissedAt") }
+    }
 
     /// Account someone asked a QR for; the window stays on its QR until it links.
     @Published var linkingAccountId: String?
@@ -81,19 +92,20 @@ final class RelayModel: ObservableObject {
     /// Worst of all accounts: one broken number turns the icon red.
     var health: Health {
         if offline && hasProblem { return .working }
-        if serviceError != nil { return .broken }
+        if serviceError != nil || connectorProblem != nil { return .broken }
         if status?.blockedBy != nil { return .broken }
         return accounts.map { Health($0.health) }.max() ?? .unknown
     }
 
     /// Something looks broken: the service unreachable, or an account down.
     var hasProblem: Bool {
-        serviceError != nil || accounts.contains { Health($0.health) == .broken }
+        serviceError != nil || connectorProblem != nil || accounts.contains { Health($0.health) == .broken }
     }
 
     var headline: String {
         if offline && hasProblem { return "This Mac is offline" }
         if serviceError != nil { return "Relay service not running" }
+        if connectorProblem != nil { return "Claude can't reach the relay" }
         if status?.blockedBy != nil { return "Blocked by another relay process" }
         guard status != nil else { return "Checking…" }
         if accounts.count == 1, let only = accounts.first { return Self.headline(only) }
@@ -105,6 +117,7 @@ final class RelayModel: ObservableObject {
     var shortStatus: String {
         if offline && hasProblem { return "Mac offline" }
         if serviceError != nil { return "Service down" }
+        if connectorProblem != nil { return "Connector down" }
         if status?.blockedBy != nil { return "Blocked" }
         guard status != nil else { return "Checking" }
         if accounts.count == 1, let only = accounts.first { return Self.shortStatus(only) }
@@ -184,6 +197,7 @@ final class RelayModel: ObservableObject {
         case "logged_out_by_phone": return ("Removed from the phone", "iphone.slash", Theme.red)
         case "reclaiming": return ("Taking the session back", "arrow.uturn.backward.circle.fill", Theme.amber)
         case "action_failed": return (detail, "xmark.octagon.fill", Theme.red)
+        case "connector_repaired": return (detail, "key.fill", Theme.green)
         case "send_refused": return ("Send refused: \(detail)", "hand.raised.fill", Theme.red)
         case "assistant_settings": return ("Assistant reply settings changed", "sparkles", Theme.purple)
         case "blocked": return ("Blocked: \(detail)", "lock.fill", Theme.red)
@@ -207,6 +221,9 @@ final class RelayModel: ObservableObject {
             if scene == "setup" { linkingAccountId = "main" }
             if scene == "add" { wizardName = "Work" }
             if scene == "qr" || scene == "added" { wizardAccountId = "shop" }
+            if scene == "connector" {
+                connectorProblem = ConnectorProbe.diagnose(host: "pi", ssh: "Connection closed by UNKNOWN port 65535", https: .noFallback, status: nil, dismissedAt: nil)
+            }
             return
         }
         requestNotificationPermission()
@@ -228,8 +245,47 @@ final class RelayModel: ObservableObject {
             serviceError = error.localizedDescription
         }
         lastChecked = Date()
+        await checkConnector()
         await checkNetwork()
         evaluateAlerts()
+    }
+
+    /// Server mode only: both of the connector's routes every 5 minutes (every 30 s while one
+    /// is broken), and its own report of its last start on every refresh.
+    func checkConnector(force: Bool = false) async {
+        guard let host = RelayConfig.remote else { connectorProblem = nil; return }
+        let interval: TimeInterval = connectorProblem == nil ? 300 : 30
+        let due = force || connectorCheckedAt.map { Date().timeIntervalSince($0) > interval } ?? true
+        if due {
+            connectorCheckedAt = Date()
+            if force { connectorBusy = true }
+            async let sshError = ConnectorProbe.ssh(host)
+            async let https = ConnectorProbe.https()
+            (connectorSsh, connectorHttps) = await (sshError, https)
+            connectorBusy = false
+        }
+        // The connector's own report is read every time: a restarted connector clears it at once.
+        connectorProblem = ConnectorProbe.diagnose(host: host, ssh: connectorSsh, https: connectorHttps,
+                                                   status: ConnectorProbe.readStatus(), dismissedAt: connectorDismissedAt)
+    }
+
+    /// Get this Mac a fresh device token over ssh, so the connector can fall back to HTTPS.
+    func repairConnector() async {
+        guard let host = RelayConfig.remote else { return }
+        connectorBusy = true
+        let error = await ConnectorProbe.repairToken(host)
+        connectorBusy = false
+        if let error {
+            logLocal("action_failed", "HTTPS fallback for Claude: \(error)")
+        } else {
+            logLocal("connector_repaired", "HTTPS fallback for Claude is set up; restart the whatsapp-relay connector in Claude")
+        }
+        await checkConnector(force: true)
+    }
+
+    func dismissConnectorProblem() {
+        connectorDismissedAt = connectorProblem?.failedAt ?? Date()
+        connectorProblem = nil
     }
 
     /// Only while something looks broken, at most every 10 s: is it this Mac's network?
@@ -275,6 +331,17 @@ final class RelayModel: ObservableObject {
             serviceBrokenSince = nil
             brokenSince.removeAll()
             return
+        }
+
+        // Claude's connector (server mode): tell once per outage, with the fix in the window.
+        if let problem = connectorProblem {
+            if !connectorNotified {
+                connectorNotified = true
+                notify(title: "Claude can't reach WhatsApp Relay", body: problem.steps.first ?? problem.message)
+                onNeedsAttention?()
+            }
+        } else {
+            connectorNotified = false
         }
 
         // The service itself.

@@ -13,11 +13,12 @@ import {
   mediaKind,
   readStaged,
   removeStaged,
+  refusePath,
   sendMedia,
   stageAttachment,
   stagedPath
 } from "./attachments.mjs";
-import { inlineLocalAttachment } from "./mcp-ssh-proxy.mjs";
+import { inlineLocalAttachment, RefusedCall } from "./mcp-ssh-proxy.mjs";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -175,4 +176,40 @@ test("sendMedia: passes the reply's quoted message through to WhatsApp", async (
   await sendMedia(socket, "g@g.us", { kind: "document", mimeType: "application/pdf", fileName: "a.pdf" }, Buffer.from("x"), "cap", { quoted });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0][2], { quoted });
+});
+
+test("attachment paths: only share folders, never keys, hidden files or the relay's data", async () => {
+  const home = await tempDir();
+  const roots = [path.join(home, "Downloads")];
+  const policy = { roots, dataDir: path.join(home, "Downloads", "relay-data") };
+  const put = async (rel, body = "x") => {
+    const file = path.join(home, rel);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, body);
+    return file;
+  };
+  assert.equal(await refusePath(await put("Downloads/invoice.pdf"), policy), null);
+  assert.match(await refusePath(await put(".ssh/id_ed25519"), policy), /Only files in/);
+  assert.match(await refusePath(await put("Downloads/.secret/notes.txt"), policy), /Hidden/);
+  assert.match(await refusePath(await put("Downloads/id_rsa"), policy), /key or credentials/);
+  assert.match(await refusePath(await put("Downloads/.env"), policy), /Hidden/);
+  assert.match(await refusePath(await put("Downloads/server.pem"), policy), /key or credentials/);
+  assert.match(await refusePath(await put("Downloads/relay-data/store.json"), policy), /relay's own data/);
+  // A symlink in Downloads pointing at a key is judged by where it really goes.
+  const key = await put("Library/keys/backup.txt");
+  await fs.symlink(key, path.join(home, "Downloads", "harmless.pdf"));
+  assert.match(await refusePath(path.join(home, "Downloads", "harmless.pdf"), policy), /Only files in/);
+  await assert.rejects(loadAttachment({ path: path.join(home, ".ssh/id_ed25519") }, { allowPath: true, pathPolicy: policy }), /Only files in/);
+});
+
+test("ssh proxy: a local key file is refused on the Mac, never sent", async () => {
+  const dir = await fs.mkdtemp(path.join(os.homedir(), ".wa-proxy-test-"));
+  try {
+    const file = path.join(dir, "id_ed25519");
+    await fs.writeFile(file, "PRIVATE KEY");
+    const line = JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "whatsapp_send_message", arguments: { attachment: { path: file } } } });
+    await assert.rejects(inlineLocalAttachment(line), (error) => error instanceof RefusedCall && error.id === 9);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { protocolChange } from "./message-edits.mjs";
+import { removeStaleTemps, writeFileDurable } from "./safe-file.mjs";
 
 const DEFAULT_MAX_MESSAGES_PER_CHAT = 200;
 
@@ -199,12 +200,48 @@ export class WhatsAppStore {
     this.filePath = filePath;
     this.data = emptyStore();
     this.pendingSave = null;
+    this.saving = Promise.resolve();
+    this.lastBackupAt = 0;
   }
 
-  async load() {
+  get backupFile() {
+    return `${this.filePath}.bak`;
+  }
+
+  get archiveFile() {
+    return this.filePath.replace(/\.json$/, "") + "-archive.jsonl";
+  }
+
+  /**
+   * Load the store. A file that won't parse (cut short by a power cut) is never treated as
+   * empty: with repair (the process that writes the store) it is kept aside as
+   * store.json.corrupt-<time> and the last good copy (store.json.bak) is loaded instead.
+   */
+  async load({ repair = false } = {}) {
+    let raw;
     try {
-      const raw = await fs.readFile(this.filePath, "utf8");
-      const parsed = JSON.parse(raw);
+      raw = await fs.readFile(this.filePath, "utf8");
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      const backup = await fs.readFile(this.backupFile, "utf8").then(JSON.parse).catch(() => null);
+      if (!repair || !backup) throw error;
+      const aside = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      await fs.rename(this.filePath, aside);
+      console.error(`WhatsApp store ${this.filePath} was damaged; kept it as ${aside} and loaded the last good copy`);
+      parsed = backup;
+    }
+    this.#apply(parsed);
+    if (repair) await removeStaleTemps(this.filePath);
+  }
+
+  #apply(parsed) {
+    {
       this.data = {
         ...emptyStore(),
         ...parsed,
@@ -217,16 +254,39 @@ export class WhatsAppStore {
         contacts: parsed.contacts ?? {},
         messages: parsed.messages ?? {}
       };
-    } catch (error) {
-      if (error?.code !== "ENOENT") {
-        throw error;
-      }
     }
   }
 
-  async save() {
-    this.data.meta.updatedAt = new Date().toISOString();
-    await fs.writeFile(this.filePath, JSON.stringify(this.data, null, 2));
+  /**
+   * Write the store safely: one save at a time (two overlapping writes could leave a mix of
+   * both), each to a temp file that is flushed and renamed over store.json, so a power cut
+   * leaves the old copy or the new one, never half of one. Every 10 minutes the previous
+   * good copy is kept as store.json.bak first.
+   */
+  save() {
+    const run = this.saving.catch(() => {}).then(async () => {
+      this.data.meta.updatedAt = new Date().toISOString();
+      const json = JSON.stringify(this.data, null, 2);
+      if (Date.now() - this.lastBackupAt > 10 * 60 * 1000) {
+        // Only a copy that worked counts (there is nothing to copy before the first save).
+        if (await fs.copyFile(this.filePath, this.backupFile).then(() => true, () => false)) {
+          await fs.chmod(this.backupFile, 0o600).catch(() => {});
+          this.lastBackupAt = Date.now();
+        }
+      }
+      await writeFileDurable(this.filePath, json);
+    });
+    this.saving = run;
+    return run;
+  }
+
+  /** Messages trimmed off a chat's window go to an append-only archive, never just dropped. */
+  #archive(messages) {
+    if (!messages.length) return;
+    const lines = messages.map((message) => JSON.stringify(message)).join("\n") + "\n";
+    this.saving = this.saving.catch(() => {}).then(() => fs.appendFile(this.archiveFile, lines, { mode: 0o600 }).catch((error) => {
+      console.error("failed to archive old WhatsApp messages", error);
+    }));
   }
 
   scheduleSave() {
@@ -380,7 +440,9 @@ export class WhatsAppStore {
     }
 
     list.sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
-    this.data.messages[remoteJid] = list.slice(-this.getMessageLimit(remoteJid));
+    const limit = this.getMessageLimit(remoteJid);
+    if (list.length > limit) this.#archive(list.slice(0, list.length - limit));
+    this.data.messages[remoteJid] = list.slice(-limit);
 
     const currentChat = this.data.chats[remoteJid] ?? {
       id: remoteJid,
@@ -462,10 +524,15 @@ export class WhatsAppStore {
     const list = this.data.messages[chatId] ?? [];
     const target = list.find((item) => item.id === change.id);
     if (!target) return false;
+    // The original stays in the local copy (previousTexts, deletedText, deletedMedia): an
+    // edit or delete, by anyone, never erases what was said here.
     if (change.kind === "edit") {
+      if (target.text && target.text !== change.text) target.previousTexts = [...(target.previousTexts ?? []), target.text];
       target.text = change.text;
       target.edited = true;
     } else {
+      if (target.text) target.deletedText = target.text;
+      if (target.media) target.deletedMedia = target.media;
       target.deleted = true;
       target.text = "";
       delete target.media;

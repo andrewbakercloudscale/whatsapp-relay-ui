@@ -39,6 +39,7 @@ import {
   hostTokenFile
 } from "./paths.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
+import { removeStaleTemps, writeFileDurable } from "./safe-file.mjs";
 import { systemInfo } from "./system-info.mjs";
 import {
   extractMessageText,
@@ -542,9 +543,7 @@ async function writeStateFile() {
   };
   scrub(state);
   state.accounts.forEach(scrub);
-  const temp = `${hostStateFile}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  await fs.writeFile(temp, JSON.stringify(state, null, 2));
-  await fs.rename(temp, hostStateFile);
+  await writeFileDurable(hostStateFile, JSON.stringify(state, null, 2));
 }
 
 function noteStatusChange() {
@@ -589,6 +588,8 @@ async function claimOwnership() {
   if (ownership.acquired) {
     host.ownsController = true;
     host.blockedBy = null;
+    // Temp files an interrupted write left behind (older than an hour, so none in use).
+    await removeStaleTemps(hostStateFile).catch(() => {});
     return true;
   }
 

@@ -16,6 +16,7 @@ import pino from "pino";
 
 import { accountPaths, ensureRuntimeDirs } from "./paths.mjs";
 import { WhatsAppStore } from "./store.mjs";
+import { writeFileDurable } from "./safe-file.mjs";
 
 const require = createRequire(import.meta.url);
 const QRCode = require("qrcode-terminal/vendor/QRCode");
@@ -168,8 +169,49 @@ export class WhatsAppRuntime {
 
   async initialize() {
     await ensureRuntimeDirs();
-    await fs.mkdir(this.paths.authDir, { recursive: true });
-    await this.store.load();
+    await fs.mkdir(this.paths.authDir, { recursive: true, mode: 0o700 });
+    // This process writes the store, so it may repair it (load the last good copy).
+    await this.store.load({ repair: true });
+    await this.restoreCredsIfDamaged();
+  }
+
+  get credsBackup() {
+    return `${this.paths.credsFile}.bak`;
+  }
+
+  /**
+   * creds.json is this device's link to WhatsApp, and Baileys writes it in place, so a
+   * power cut can leave it empty. A copy is kept after each good save (backupCreds); a
+   * damaged file is kept aside and the copy put back, so the link survives without a new QR.
+   */
+  async restoreCredsIfDamaged() {
+    const { credsFile } = this.paths;
+    const raw = await fs.readFile(credsFile, "utf8").catch(() => null);
+    if (raw === null) return false;
+    try {
+      JSON.parse(raw);
+      return false;
+    } catch { /* damaged: try the copy */ }
+    const backup = await fs.readFile(this.credsBackup, "utf8").catch(() => null);
+    try {
+      JSON.parse(backup);
+    } catch {
+      return false;
+    }
+    await fs.rename(credsFile, `${credsFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    await writeFileDurable(credsFile, backup);
+    console.error(`WhatsApp creds ${credsFile} were damaged; restored the last good copy`);
+    return true;
+  }
+
+  async backupCreds() {
+    const raw = await fs.readFile(this.paths.credsFile, "utf8").catch(() => null);
+    try {
+      JSON.parse(raw);
+    } catch {
+      return; // never replace a good copy with a damaged file
+    }
+    await writeFileDurable(this.credsBackup, raw).catch(() => {});
   }
 
   hasSavedCreds() {
@@ -225,6 +267,7 @@ export class WhatsAppRuntime {
 
     socket.ev.on("creds.update", async () => {
       await saveCreds();
+      await this.backupCreds();
       this.state.hasCreds = this.hasSavedCreds();
       this.events.emit("creds.update", this.summary());
     });

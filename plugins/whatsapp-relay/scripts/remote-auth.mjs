@@ -10,6 +10,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { dataDir } from "./paths.mjs";
+import { writeFileDurable } from "./safe-file.mjs";
 
 export const remoteDir = path.join(dataDir, "remote");
 
@@ -32,9 +33,17 @@ async function readJson(file, fallback) {
 
 async function writeJson(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
-  await fs.rename(tmp, file);
+  await writeFileDurable(file, JSON.stringify(value, null, 2));
+}
+
+// Every read-change-write of these files runs one at a time. Otherwise parallel requests
+// each read the same copy: five guesses at once would each see five tries left, and two
+// updates to tokens.json would lose one of them.
+let authLock = Promise.resolve();
+function exclusive(task) {
+  const run = authLock.catch(() => {}).then(task);
+  authLock = run;
+  return run;
 }
 
 // MARK: Settings
@@ -74,7 +83,11 @@ export async function activePairing(dir = remoteDir, now = Date.now()) {
 }
 
 /** Uses up the code on success; a wrong guess costs one of its tries. */
-export async function checkPairingCode(input, dir = remoteDir, now = Date.now()) {
+export function checkPairingCode(input, dir = remoteDir, now = Date.now()) {
+  return exclusive(() => checkPairingCodeNow(input, dir, now));
+}
+
+async function checkPairingCodeNow(input, dir, now) {
   const file = path.join(dir, "pairing.json");
   const pairing = await readJson(file, null);
   if (!pairing || pairing.expiresAt < now || pairing.attemptsLeft <= 0) {
@@ -110,7 +123,7 @@ export class RemoteAuthProvider {
   get clientsStore() {
     return {
       getClient: async (clientId) => (await readJson(this.clientsFile, {}))[clientId],
-      registerClient: async (client) => {
+      registerClient: (client) => exclusive(async () => {
         const clients = await readJson(this.clientsFile, {});
         // Drop registrations that never got approved after a day; ChatGPT registers freely.
         const tokens = await readJson(this.tokensFile, {});
@@ -127,7 +140,7 @@ export class RemoteAuthProvider {
         clients[full.client_id] = full;
         await writeJson(this.clientsFile, clients);
         return full;
-      }
+      })
     };
   }
 
@@ -178,10 +191,15 @@ export class RemoteAuthProvider {
     const grant = this.#grant(code, client);
     this.codes.delete(code);
     if (redirectUri && redirectUri !== grant.redirectUri) throw new Error("redirect_uri mismatch");
-    return this.#issue(client.client_id, grant.scopes, grant.resource);
+    return exclusive(() => this.#issue(client.client_id, grant.scopes, grant.resource));
   }
 
-  async exchangeRefreshToken(client, refreshToken) {
+  exchangeRefreshToken(client, refreshToken) {
+    // Locked, so one refresh token can't be swapped twice by two requests at once.
+    return exclusive(() => this.#refresh(client, refreshToken));
+  }
+
+  async #refresh(client, refreshToken) {
     const tokens = await readJson(this.tokensFile, {});
     const entry = Object.entries(tokens).find(([, t]) => t.refreshHash === sha256(refreshToken));
     if (!entry || entry[1].clientId !== client.client_id || entry[1].refreshExpiresAt < this.now()) {
@@ -243,7 +261,11 @@ export class RemoteAuthProvider {
     };
   }
 
-  async revokeToken(client, { token }) {
+  revokeToken(client, { token }) {
+    return exclusive(() => this.#revoke(client, token));
+  }
+
+  async #revoke(client, token) {
     const tokens = await readJson(this.tokensFile, {});
     const hash = sha256(token);
     for (const [id, t] of Object.entries(tokens)) {
@@ -260,7 +282,11 @@ export class RemoteAuthProvider {
  * server over HTTPS when ssh is blocked (a corporate proxy such as Zscaler, say). Issued over
  * ssh, which proves it is the owner; a new one for the same name replaces the old one.
  */
-export async function issueDeviceToken(name, dir = remoteDir, now = Date.now()) {
+export function issueDeviceToken(name, dir = remoteDir, now = Date.now()) {
+  return exclusive(() => issueDeviceTokenNow(name, dir, now));
+}
+
+async function issueDeviceTokenNow(name, dir, now) {
   const clean = String(name ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
   if (!clean) throw new Error("a device token needs a name, e.g. my-mac");
   const token = `wrd_${randomToken()}`;
@@ -294,7 +320,11 @@ export async function listRemoteClients(dir = remoteDir, now = Date.now()) {
 }
 
 /** Signs one client out (its tokens and registration); false when there was no such client. */
-export async function revokeRemoteClient(clientId, dir = remoteDir) {
+export function revokeRemoteClient(clientId, dir = remoteDir) {
+  return exclusive(() => revokeRemoteClientNow(clientId, dir));
+}
+
+async function revokeRemoteClientNow(clientId, dir) {
   if (String(clientId).startsWith("device:")) {
     const file = path.join(dir, "devices.json");
     const devices = await readJson(file, {});

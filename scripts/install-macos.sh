@@ -109,11 +109,13 @@ migrate_data() {
   # files must not change while they are copied.
   launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
   log "Copying auth + cache from ${source} (originals kept)"
-  rm -rf "${DATA_DIR}/auth"
+  # Whatever is here already is set aside, never deleted.
+  if [[ -e "${DATA_DIR}/auth" ]]; then mv "${DATA_DIR}/auth" "${DATA_DIR}/auth.replaced-${STAMP}"; fi
   cp -Rp "${source}/auth" "${DATA_DIR}/auth"
   local file
   for file in store.json controller-config.json controller-state.json relay-host.token; do
     if [[ -f "${source}/${file}" ]]; then
+      if [[ -f "${DATA_DIR}/${file}" ]]; then cp -p "${DATA_DIR}/${file}" "${DATA_DIR}/${file}.bak-${STAMP}"; fi
       cp -p "${source}/${file}" "${DATA_DIR}/${file}"
     fi
   done
@@ -403,6 +405,8 @@ setup_server() {
       && ! server_ssh "test -f '${remote_data}/auth/creds.json'"; then
     log "Copying this Mac's WhatsApp session to ${REMOTE} (no new QR scan; the Mac keeps its copy)"
     server_ssh "$(remote_cmd stop)"
+    # The server may have message history of its own (logged out, not new): keep a copy.
+    server_ssh "if [ -f '${remote_data}/store.json' ]; then cp -a '${remote_data}' '${remote_data}.bak-${STAMP}'; fi"
     COPYFILE_DISABLE=1 tar -czf - --no-mac-metadata -C "${DATA_DIR}" "${SESSION_EXCLUDES[@]}" . \
       | server_ssh_stdin "tar -xzf - --warning=no-unknown-keyword -C '${remote_data}' && chmod -R go-rwx '${remote_data}'"
     server_ssh "$(remote_cmd start)"

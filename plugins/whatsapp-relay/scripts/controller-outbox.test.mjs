@@ -122,3 +122,54 @@ test("scheduled commands wait for their time and can be cancelled", async () => 
   assert.equal((await listScheduledCommands({ outboxDir: dir })).length, 0);
   assert.equal(await cancelCommand("../etc/passwd", { outboxDir: dir }), false);
 });
+
+test("outbox: an unreadable command is kept, and one cut off mid-send is never sent twice", async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "controller-outbox-test-"));
+  const outboxDir = path.join(tempDir, "outbox");
+  const failedDir = path.join(tempDir, "failed");
+  await fs.mkdir(outboxDir, { recursive: true });
+  await fs.mkdir(failedDir, { recursive: true });
+  try {
+    await fs.writeFile(path.join(outboxDir, "1-broken.json"), '{"id": "1-bro');
+    const interrupted = path.join(outboxDir, "2-x.json.sending");
+    await fs.writeFile(interrupted, JSON.stringify({ id: "2-x", type: "send_message", payload: { chatId: "a", text: "hi" } }));
+    const old = new Date(Date.now() - 3600_000);
+    await fs.utimes(interrupted, old, old);
+
+    const handled = [];
+    await drainControllerCommands(async (command) => handled.push(command.id), { outboxDir, failedDir });
+
+    assert.deepEqual(handled, []);
+    assert.deepEqual(await fs.readdir(outboxDir), []);
+    const failed = (await fs.readdir(failedDir)).sort();
+    assert.deepEqual(failed, ["1-broken.json.unreadable", "2-x.failed.json"]);
+    const record = JSON.parse(await fs.readFile(path.join(failedDir, "2-x.failed.json"), "utf8"));
+    assert.match(record.error.message, /may or may not have gone out/);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("outbox: a command that has failed for a day is set aside so the queue moves on", async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "controller-outbox-test-"));
+  const outboxDir = path.join(tempDir, "outbox");
+  const failedDir = path.join(tempDir, "failed");
+  await fs.mkdir(outboxDir, { recursive: true });
+  await fs.mkdir(failedDir, { recursive: true });
+  try {
+    const stuck = { id: "1-stuck", type: "send_message", payload: {}, firstFailedAt: new Date(Date.now() - 25 * 3600_000).toISOString() };
+    await fs.writeFile(path.join(outboxDir, "1-stuck.json"), JSON.stringify(stuck));
+    await enqueueControllerCommand({ type: "send_message", payload: { chatId: "a", text: "next" } }, { outboxDir });
+
+    const handled = [];
+    await drainControllerCommands(async (command) => {
+      if (command.id === "1-stuck") throw new Error("still failing");
+      handled.push(command.payload.text);
+    }, { outboxDir, failedDir });
+
+    assert.deepEqual(handled, ["next"]);
+    assert.deepEqual(await fs.readdir(failedDir), ["1-stuck.failed.json"]);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});

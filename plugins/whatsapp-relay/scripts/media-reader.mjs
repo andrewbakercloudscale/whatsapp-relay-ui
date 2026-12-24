@@ -72,17 +72,38 @@ export async function downloadMedia(media, { download = downloadContentFromMessa
   return Buffer.concat(chunks);
 }
 
-function run(command, args, input) {
+/** A reader's output is cut off here (a small zip can unpack to gigabytes), and it is stopped after 30 s. */
+const MAX_TOOL_OUTPUT_BYTES = 20 * 1024 * 1024;
+const TOOL_TIMEOUT_MS = 30_000;
+
+function run(command, args, input, { maxBytes = MAX_TOOL_OUTPUT_BYTES, timeoutMs = TOOL_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], timeout: timeoutMs, killSignal: "SIGKILL" });
     const out = [];
+    let size = 0;
+    let truncated = false;
     let err = "";
-    child.stdout.on("data", (chunk) => out.push(chunk));
+    child.stdout.on("data", (chunk) => {
+      if (truncated) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        truncated = true;
+        out.push(chunk.subarray(0, chunk.length - (size - maxBytes)));
+        child.kill("SIGKILL");
+        return;
+      }
+      out.push(chunk);
+    });
     child.stderr.on("data", (chunk) => {
       err = (err + chunk).slice(-1000);
     });
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(err.trim() || `${command} failed`))));
+    child.on("close", (code, signal) => {
+      if (truncated) return resolve(Buffer.concat(out)); // enough to read; the rest is dropped
+      if (code === 0) return resolve(Buffer.concat(out));
+      if (signal === "SIGKILL") return reject(new Error(`${command} took longer than ${timeoutMs / 1000} s`));
+      reject(new Error(err.trim() || `${command} failed`));
+    });
     child.stdin.end(input ?? null);
   });
 }

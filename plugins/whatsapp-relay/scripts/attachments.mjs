@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
+import process from "node:process";
+
+import { dataDir as defaultDataDir } from "./paths.mjs";
 
 /** WhatsApp takes documents far bigger than this, but a relay on a Pi should not. */
 export const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
@@ -128,12 +132,53 @@ async function fetchAttachment(rawUrl, { fetchImpl = fetch, lookup = dns.lookup 
 }
 
 /**
+ * Folders a file attachment may come from. A message an assistant reads can try to talk it
+ * into sending ~/.ssh/id_ed25519 or the relay's own WhatsApp keys to a stranger, so a path
+ * only works inside the places people keep files to share: Downloads, Desktop, Documents,
+ * Pictures and the temp folders (where assistants write files they make). More can be added
+ * with WHATSAPP_RELAY_ATTACHMENT_DIRS (colon separated).
+ */
+export function attachmentRoots({ home = os.homedir(), env = process.env } = {}) {
+  const extra = (env.WHATSAPP_RELAY_ATTACHMENT_DIRS ?? "").split(":").filter((dir) => path.isAbsolute(dir));
+  return [
+    ...["Downloads", "Desktop", "Documents", "Pictures"].map((dir) => path.join(home, dir)),
+    os.tmpdir(), "/tmp", "/private/tmp", "/private/var/folders", "/var/folders",
+    ...extra
+  ];
+}
+
+const SECRET_NAME = /(^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|kdbx|keychain|keychain-db|ovpn|gpg|asc)$|^\.?env(\..*)?$|^creds\.json$|^credentials(\.json)?$|^remote-mcp\.json$)/i;
+
+/**
+ * Why this path may not be sent, or null when it may: it has to resolve (after symlinks)
+ * inside an attachment folder, never through a hidden folder or file, never inside the
+ * relay's data, and never be named like a key or credentials file.
+ */
+export async function refusePath(filePath, { roots = attachmentRoots(), dataDir: relayData = defaultDataDir } = {}) {
+  const real = await fs.realpath(filePath).catch(() => null);
+  if (!real) return null; // missing: the caller reports that
+  const inside = (root, target) => {
+    const rel = path.relative(root, target);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  };
+  const realRoots = await Promise.all(roots.map((root) => fs.realpath(root).catch(() => root)));
+  const root = realRoots.find((candidate) => inside(candidate, real));
+  const allowed = "Downloads, Desktop, Documents, Pictures or a temp folder";
+  if (!root) return `Only files in ${allowed} can be attached (copy the file there first).`;
+  if (relayData && inside(await fs.realpath(relayData).catch(() => relayData), real)) return "The relay's own data can't be attached.";
+  const parts = path.relative(root, real).split(path.sep);
+  if (parts.some((part) => part.startsWith("."))) return "Hidden files and folders can't be attached.";
+  if (SECRET_NAME.test(path.basename(real))) return `${path.basename(real)} looks like a key or credentials file, so it can't be attached.`;
+  return null;
+}
+
+/**
  * Read an attachment from exactly one of: a local file (only where the caller allows it:
  * never for the remote service), an http(s) URL, or base64 (a data: URL works too).
  */
 export async function loadAttachment(
   { path: filePath, url, base64, fileName, mimeType, asDocument = false },
-  { allowPath = false, fetchImpl, lookup } = {}
+  { allowPath = false, fetchImpl, lookup, pathPolicy } = {}
 ) {
   const sources = [filePath, url, base64].filter((value) => value !== undefined && value !== "");
   if (sources.length !== 1) throw new Error("An attachment needs exactly one of path, url or base64.");
@@ -146,6 +191,8 @@ export async function loadAttachment(
     if (!path.isAbsolute(filePath)) throw new Error("The attachment path has to be absolute.");
     const stat = await fs.stat(filePath).catch(() => null);
     if (!stat?.isFile()) throw new Error(`No file at ${filePath}.`);
+    const refused = await refusePath(filePath, pathPolicy);
+    if (refused) throw new Error(refused);
     if (stat.size > MAX_ATTACHMENT_BYTES) throw tooBig(stat.size);
     loaded = { buffer: await fs.readFile(filePath), fileName: path.basename(filePath), mimeType: "" };
   } else if (url) {

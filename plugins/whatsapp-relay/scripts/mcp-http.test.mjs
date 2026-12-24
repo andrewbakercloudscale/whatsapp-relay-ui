@@ -207,3 +207,28 @@ test("ssh proxy: when ssh fails it answers the same requests over HTTPS", async 
     assert.equal(replies[1].result.content[0].text, "pong");
   });
 });
+
+test("ssh proxy: ssh that never answers is dropped for HTTPS before the client gives up", async () => {
+  const { issueDeviceToken } = await import("./remote-auth.mjs");
+  const { spawn } = await import("node:child_process");
+  await withApp(async ({ base, dir }) => {
+    const { token } = await issueDeviceToken("mac", dir);
+    const file = path.join(dir, "remote-mcp.json");
+    await fs.writeFile(file, JSON.stringify({ url: `${base}/mcp`, token }));
+    const proxy = spawn(process.execPath, [new URL("./mcp-ssh-proxy.mjs", import.meta.url).pathname, "--fallback", file, "/bin/sh", "-c", "sleep 30"], {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, WA_RELAY_SSH_SILENT_MS: "300" }
+    });
+    let output = "";
+    proxy.stdout.on("data", (d) => { output += d; });
+    const started = Date.now();
+    proxy.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } } })}\n`);
+    proxy.stdin.end();
+    const code = await new Promise((r) => proxy.on("exit", r));
+    assert.equal(code, 0);
+    assert.ok(Date.now() - started < 10_000);
+    assert.ok(JSON.parse(output.trim()).result.serverInfo);
+    // The menu bar app reads how the connector got through.
+    assert.equal(JSON.parse(await fs.readFile(path.join(dir, "connector.json"), "utf8")).state, "https");
+  });
+});

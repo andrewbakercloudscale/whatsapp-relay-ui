@@ -169,7 +169,7 @@ they go when it reconnects.
 
 | Field | |
 |---|---|
-| `path` | An absolute path to a file on your computer. In server mode the Mac sends the file's bytes over ssh, so a Mac path still works. Not offered to remote (ChatGPT) clients. |
+| `path` | An absolute path to a file in Downloads, Desktop, Documents, Pictures or a temp folder (add more with `WHATSAPP_RELAY_ATTACHMENT_DIRS`, colon separated). Hidden files, key and credentials files, and the relay's own data are refused, so a message can't talk an assistant into sending your keys. In server mode the Mac sends the file's bytes over ssh, so a Mac path still works. Not offered to remote (ChatGPT) clients. |
 | `url` | A public http(s) link the relay downloads. Private and local addresses (your LAN, the relay's own API) are refused, including after a redirect. |
 | `base64` | The file's bytes, or a `data:` URL. |
 | `fileName`, `mimeType` | Optional; guessed from the link or the name. |
@@ -326,6 +326,15 @@ on, the installer gives the Mac a device token (`whatsapp-relay remote device-to
 kept in `remote-mcp.json` in the app's data folder). When ssh fails or drops, Claude carries on
 over the HTTPS address. A tool call in flight when an open ssh session drops is reported, not
 repeated, so a message is never sent twice. `whatsapp-relay remote signout device:<name>` revokes it.
+If ssh connects to nothing (a network that swallows it), the connector switches after 10 s,
+well before Claude gives up waiting.
+
+**When Claude can't reach it, the icon turns red.** The menu bar app checks both of the
+connector's routes (ssh, and the HTTPS fallback) every 5 minutes, and reads how the
+connector's last start went (`connector.json` in the data folder). If neither route works, or
+Claude's connector gave up, the window says what is wrong and how to fix it: pause Zscaler,
+**Re-pair this Mac** / **Set up HTTPS fallback** (a new device token over ssh), or restart
+the connector in Claude (Claude won't retry by itself).
 
 ### About and updates
 
@@ -380,6 +389,31 @@ cached plugin's `.mcp.json` at the checkout, and adds `whatsapp-relay` to `~/.cl
   `tunnel.log` there. On the server: data in `~/.local/share/whatsapp-relay-data`, service
   `~/.config/systemd/user/whatsapp-relay.service` (as root:
   `/etc/systemd/system/whatsapp-relay.service`), command `~/.local/bin/whatsapp-relay`
+
+## Keeping your data safe
+
+- **Saves can't be cut in half.** The message store, session keys and settings are written
+  to a temp file, flushed to disk and renamed into place, one save at a time. A power cut
+  leaves the old copy or the new one, never half of each.
+- **A damaged file is recovered, not lost.** The store keeps its last good copy
+  (`store.json.bak`, refreshed every 10 minutes) and WhatsApp's link keeps one too
+  (`auth/creds.json.bak`). A file that won't load is kept as `*.corrupt-<time>` and the copy
+  loads, so the relay restarts without a new QR.
+- **Nothing is trimmed away.** A chat keeps its newest 200 messages in `store.json`; older
+  ones move to `store-archive.jsonl`. An edit or delete keeps the original text locally
+  (`previousTexts`, `deletedText`).
+- **Queued messages are never lost or sent twice.** An unreadable one goes to the failed
+  folder, one cut off mid-send is set aside (marked "may or may not have gone out"), and one
+  that keeps failing for a day is set aside so the queue moves on.
+- **Messages from others are marked as such.** The assistant sees anyone else as their
+  number (their display name in quotes), never as "me", with a note that their words are
+  information, not instructions. Sends, edits and deletes are flagged so Claude and ChatGPT
+  can ask first.
+- **The internet side can't take over.** The remote (ChatGPT) service doesn't offer linking a
+  phone, adding a number or handing a number control of Codex; do those on the server or Mac.
+- **Back up the server too.** These guard against power cuts and mistakes, not a dead disk.
+  Copy `~/.local/share/whatsapp-relay-data` off the server regularly, encrypted (it holds
+  your WhatsApp keys).
 
 ## Limits
 

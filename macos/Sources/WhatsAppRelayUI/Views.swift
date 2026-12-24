@@ -82,7 +82,8 @@ struct NoticeView: View {
     @ObservedObject private var tunnel = AppTunnel.shared
 
     var body: some View {
-        if model.serviceError != nil || (model.offline && model.hasProblem) || model.status?.blockedBy != nil || model.actionMessage != nil {
+        if model.serviceError != nil || (model.offline && model.hasProblem) || model.status?.blockedBy != nil || model.actionMessage != nil
+            || model.connectorProblem != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if model.offline && model.hasProblem {
                     Label("This Mac has no internet (the Wi-Fi or hotspot is not passing traffic). "
@@ -106,6 +107,9 @@ struct NoticeView: View {
                         Text("The tunnel reached the network but got no answer. macOS is probably blocking this app from your local network.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                }
+                if let problem = model.connectorProblem, !model.offline {
+                    ConnectorNotice(model: model, problem: problem)
                 }
                 if let blocked = model.status?.blockedBy {
                     Label("The WhatsApp session is held by \(blocked), so this relay can't connect.", systemImage: "lock.fill")

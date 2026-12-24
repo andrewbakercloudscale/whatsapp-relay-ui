@@ -201,6 +201,7 @@ install_service() {
   local tz="$1"
   mkdir -p "${UNIT_DIR}" "${DATA_DIR}"
   chmod 700 "${DATA_DIR}"
+  chmod -R go-rwx "${DATA_DIR}" 2>/dev/null || true # files from before UMask was set
   touch "${DATA_DIR}/relay-host.log"
   chmod 600 "${DATA_DIR}/relay-host.log"
   cat > "${UNIT_DIR}/${UNIT}" <<UNIT_EOF
@@ -212,6 +213,8 @@ Wants=network-online.target
 [Service]
 ExecStart=${NODE} ${DEST}/plugins/whatsapp-relay/scripts/relay-host.mjs
 WorkingDirectory=${DEST}
+# Everything it writes (messages, keys, logs) is readable by this user only.
+UMask=0077
 Environment=WHATSAPP_RELAY_DATA_DIR=${DATA_DIR}
 Environment=WHATSAPP_LOG_LEVEL=fatal
 Environment=WHATSAPP_RELAY_HOST_PORT=${PORT}
@@ -234,6 +237,7 @@ After=${UNIT}
 [Service]
 ExecStart=${NODE} ${DEST}/plugins/whatsapp-relay/scripts/mcp-http.mjs
 WorkingDirectory=${DEST}
+UMask=0077
 Environment=WHATSAPP_RELAY_DATA_DIR=${DATA_DIR}
 Environment=WHATSAPP_LOG_LEVEL=warn
 Environment=WHATSAPP_RELAY_MCP_PORT=${MCP_PORT}
